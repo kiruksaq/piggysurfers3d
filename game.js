@@ -1,0 +1,834 @@
+﻿import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { createPiggy, createSapsan, createRamp, createBarrier, createAcorn, createTree, createSwineherd, createOdintsovoSchool, createBanyaWithBratan, createTourist, createPortalZone, createCutsceneStage, createShawarma, createPyaterochka, createGarages, createStation, createRadioTower, createKhrushchyovka, createCarWash, createVillageClub } from './models.js';
+import { sfx } from './audio.js';
+import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard } from './social.js';
+
+const LANE_W = 3.2;
+const LANES = [-LANE_W, 0, LANE_W];
+
+let lane = 1, playing = false, score = 0, coins = 0;
+let best = parseInt(localStorage.getItem('piggy_hi') || '0', 10);
+let speed = 25, py = 0.3, vy = 0, jumping = false, sliding = false, slideT = 0, onRoof = false;
+let spawnT = 0, runT = 0, shake = 0, dustTimer = 0;
+
+const scEl = document.getElementById('score');
+const coEl = document.getElementById('coins');
+const hiEl = document.getElementById('best');
+const boostBar = document.getElementById('boost-bar');
+const overlay = document.getElementById('overlay');
+const titleEl = document.getElementById('title');
+const subEl = document.getElementById('subtitle');
+const startBtn = document.getElementById('start-btn');
+hiEl.textContent = best;
+
+const vib = (ms) => { if (cfg.vibro && navigator.vibrate) navigator.vibrate(ms); };
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7dd3fc);
+scene.fog = new THREE.FogExp2(0x7dd3fc, 0.01);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 220);
+camera.position.set(0, 6.2, 11);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, /Android|iPhone|iPad/i.test(navigator.userAgent) ? 1.5 : 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x3f6212, 0.55);
+scene.add(hemiLight);
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.38, 0.55, 0.82);
+composer.addPass(bloomPass);
+document.getElementById('canvas-wrap').appendChild(renderer.domElement);
+
+const ambLight = new THREE.AmbientLight(0xffffff, 0.7); scene.add(ambLight);
+const sun = new THREE.DirectionalLight(0xfffbeb, 1.25);
+sun.position.set(22, 45, 22);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+const d = 38;
+sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
+sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 320), new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.9 }));
+ground.rotation.x = -Math.PI / 2;
+ground.position.z = -110;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const ballast = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.3, 320), new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.95 }));
+ballast.position.set(0, 0.15, -110);
+ballast.receiveShadow = true;
+scene.add(ballast);
+
+const railMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 });
+const railGeo = new THREE.BoxGeometry(0.14, 0.2, 320);
+LANES.forEach(lx => {
+  [-0.75, 0.75].forEach(ox => {
+    const r = new THREE.Mesh(railGeo, railMat);
+    r.position.set(lx + ox, 0.4, -110);
+    scene.add(r);
+  });
+});
+
+const sleepers = [];
+const slGeo = new THREE.BoxGeometry(2.2, 0.12, 0.4);
+const slMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.9 });
+for (let z = 20; z > -200; z -= 2.5) {
+  const g = new THREE.Group();
+  LANES.forEach(lx => {
+    const s = new THREE.Mesh(slGeo, slMat);
+    s.position.set(lx, 0.32, 0);
+    g.add(s);
+  });
+  g.position.z = z;
+  scene.add(g);
+  sleepers.push(g);
+}
+
+const trees = [];
+for (let z = 10; z > -200; z -= 14) {
+  [-1, 1].forEach(side => {
+    const t = createTree();
+    t.position.set(side * (9.5 + Math.random() * 8), 0, z + Math.random() * 5);
+    const sc = 0.8 + Math.random() * 0.5;
+    t.scale.set(sc, sc, sc);
+    scene.add(t);
+    trees.push(t);
+  });
+}
+
+const player = createPiggy();
+scene.add(player);
+
+let subBox = document.getElementById('subtitles');
+let subHideT = 0;
+function showSubtitle(text, withRadio = false) {
+  if (!subBox) {
+    subBox = document.createElement('div');
+    subBox.id = 'subtitles';
+    document.body.appendChild(subBox);
+  }
+  subBox.style.cssText = 'position:fixed;bottom:32px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.95);border:3px solid #facc15;color:#fff;padding:12px 24px;border-radius:16px;font:900 18px/1.3 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,0.7);z-index:99999;white-space:nowrap;pointer-events:none;display:block;opacity:1;';
+  subBox.textContent = text;
+  subHideT = 3.2;
+  if (withRadio) sfx.radioCall(); speakPhrase(text);
+}
+
+// Сцена для 3D-катсцен (расположена в стороне x = 80, чтобы не мешать трассе)
+const cutStage = createCutsceneStage();
+cutStage.position.set(80, 0, 0);
+scene.add(cutStage);
+
+const banyaSample = createBanyaWithBratan();
+const cutBratan = banyaSample.children[banyaSample.children.length - 1].clone();
+cutBratan.position.set(81.2, 0.2, -1.5);
+cutBratan.visible = false;
+scene.add(cutBratan);
+
+const touristSample = createTourist();
+const cutTouristGroup = new THREE.Group();
+touristSample.children.slice(2, 6).forEach(ch => cutTouristGroup.add(ch.clone()));
+cutTouristGroup.position.set(81.5, 0.2, -1.2);
+cutTouristGroup.visible = false;
+scene.add(cutTouristGroup);
+
+let activeCutscene = null; // 'school' | 'banya' | 'tourist'
+let cutTimer = 0;
+let invulnTimer = 0;
+
+const landmarks = [];
+
+const school = createOdintsovoSchool();
+school.position.set(-12.0, 0, -140);
+const schoolPortal = createPortalZone(0x3b82f6);
+schoolPortal.position.set(LANES[0], 0.3, -140);
+scene.add(school, schoolPortal);
+landmarks.push({ id: 'school', mesh: school, portal: schoolPortal, lane: 0, zStep: 750, shouted: false, msg: '🏫 [ШКОЛА • ОДИНЦОВО]: «Пизда тебе, ГАЛДАА!»', radio: false });
+
+const banya = createBanyaWithBratan();
+banya.position.set(10.2, 0, -320);
+const banyaPortal = createPortalZone(0xf97316);
+banyaPortal.position.set(LANES[2], 0.3, -320);
+scene.add(banya, banyaPortal);
+landmarks.push({ id: 'banya', mesh: banya, portal: banyaPortal, lane: 2, zStep: 750, shouted: false, msg: '♨ [БРАТАН ИЗ БАНИ]: «КООЧЧ БРАТИШКА!»', radio: false });
+
+const tourist = createTourist();
+tourist.position.set(8.8, 0, -500);
+const touristPortal = createPortalZone(0x22c55e);
+touristPortal.position.set(LANES[2], 0.3, -500);
+scene.add(tourist, touristPortal);
+landmarks.push({ id: 'tourist', mesh: tourist, portal: touristPortal, lane: 2, zStep: 750, shouted: false, msg: '📻 [ТУРИСТ]: «ПОЗЫВНОЙ ТУРИСТ! НА СВЯЗИ, ПРИЁМ!»', radio: true });
+const scenicPool = [
+  { id: 'shawarma', fn: createShawarma, side: -1, lane: 0, color: 0xef4444, x: -10.5, msg: '🥙 [ШАУРМА 24/7]: «Свежий лаваш, брат, заходи!» (+3 🌰)' },
+  { id: 'pyaterochka', fn: createPyaterochka, side: 1, lane: 2, color: 0x22c55e, x: 11.5, msg: '⑤ [ПЯТЁРОЧКА]: «Галя, у нас отмена!» (+100 очков)' },
+  { id: 'garages', fn: createGarages, side: -1, lane: 0, color: 0x94a3b8, x: -10.8, msg: '🔧 [ГСК «ЛАДА»]: «Ключ на 13 подай!» (+100 очков)' },
+  { id: 'station', fn: createStation, side: -1, lane: 0, color: 0x0284c7, x: -11.2, msg: '🚉 [ВОКЗАЛ ОДИНЦОВО]: «Осторожно, двери закрываются!» (+100 очков)' },
+  { id: 'tower', fn: createRadioTower, side: 1, lane: 2, color: 0xf43f5e, x: 13.0, msg: '📡 [ВЫШКА СВЯЗИ]: «5G сигнал на максимуме!» (+3 🌰)' },
+  { id: 'khrush', fn: createKhrushchyovka, side: -1, lane: 0, color: 0xfacc15, x: -13.5, msg: '🏢 [ХРУЩЁВКА]: «Бабушки у подъезда всё видят!» (+100 очков)' },
+  { id: 'carwash', fn: createCarWash, side: 1, lane: 2, color: 0x38bdf8, x: 10.8, msg: '💦 [АВТОМОЙКА]: «Пятачок до блеска отмоем!» (+100 очков)' },
+  { id: 'club', fn: createVillageClub, side: 1, lane: 2, color: 0xd946ef, x: 11.5, msg: '🪩 [ДИСКО-КЛУБ]: «Танцуют все!» (+3 🌰)' }
+];
+
+const scenicActive = [];
+for (let k = 0; k < 2; k++) {
+  const item = scenicPool[k % scenicPool.length];
+  const m = item.fn();
+  if (item.side === 1) m.rotation.y = Math.PI;
+  const zStart = -220 - k * 320;
+  m.position.set(item.x, 0, zStart);
+  const p = createPortalZone(item.color);
+  p.position.set(LANES[item.lane], 0.3, zStart);
+  scene.add(m, p);
+  scenicActive.push({ ...item, mesh: m, portal: p, shouted: false });
+}
+
+const dustList = [];
+const dustGeo = new THREE.SphereGeometry(0.12, 6, 6);
+const dustMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.7 });
+function spawnDust() {
+  const m = new THREE.Mesh(dustGeo, dustMat.clone());
+  m.position.set(player.position.x + (Math.random() - 0.5) * 0.5, player.position.y + 0.15, player.position.z + 0.5);
+  scene.add(m);
+  dustList.push({ mesh: m, life: 0.35, vy: 1 + Math.random() });
+}
+const obstacles = [];
+const acorns = [];
+
+function spawnWave() {
+  const z0 = -150;
+  const busy = new Set();
+
+  if (Math.random() < 0.6) {
+    const li = Math.floor(Math.random() * 3);
+    busy.add(li);
+    const len = 85 + Math.random() * 30;
+    const tr = createSapsan(len);
+    tr.position.set(LANES[li], 0, z0 - len / 2);
+    scene.add(tr);
+    obstacles.push({ mesh: tr, type: 'sapsan', lane: li, len, h: 3.3, bonus: 15 });
+
+    if (Math.random() < 0.8) {
+      const ramp = createRamp();
+      ramp.position.set(LANES[li], 0.3, z0 + 3.25);
+      scene.add(ramp);
+      obstacles.push({ mesh: ramp, type: 'ramp', lane: li, len: 6.5, h: 3.3, bonus: 15 });
+    }
+
+    for (let i = -len / 2 + 4; i < len / 2 - 4; i += 3.5) {
+      const ac = createAcorn();
+      ac.position.set(LANES[li], 4.05, z0 - len / 2 + i);
+      scene.add(ac);
+      acorns.push({ mesh: ac, bonus: 15 });
+    }
+  }
+
+  for (let li = 0; li < 3; li++) {
+    if (busy.has(li)) continue;
+    if (Math.random() < 0.65) {
+      const high = Math.random() < 0.42;
+      const bar = createBarrier(high);
+      bar.position.set(LANES[li], 0.3, z0);
+      scene.add(bar);
+      obstacles.push({ mesh: bar, type: high ? 'high' : 'low', lane: li, len: 1.0, h: high ? 2.45 : 1.2, bonus: 0 });
+    } else if (Math.random() < 0.65) {
+      for (let k = 0; k < 2; k++) {
+        const ac = createAcorn();
+        ac.position.set(LANES[li], 1.0, z0 - k * 3.2);
+        scene.add(ac);
+        acorns.push({ mesh: ac, bonus: 15 });
+      }
+    }
+  }
+}
+
+const goLeft = () => { if (playing && lane > 0) { lane--; vib(12); sfx.step(); } };
+const goRight = () => { if (playing && lane < 2) { lane++; vib(12); sfx.step(); } };
+const doJump = () => { if (playing && !jumping) { vy = 18.5; jumping = true; sliding = false; vib(18); sfx.oinkJump(); } };
+const doSlide = () => { if (playing) { if (jumping) vy = -28; sliding = true; slideT = 0.62; vib(15); sfx.slide(); } };
+
+addEventListener('keydown', e => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') goLeft();
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') goRight();
+  if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') doJump();
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') doSlide();
+});
+
+let tx = 0, ty = 0, swiped = false;
+addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; swiped = false; }, { passive: true });
+addEventListener('touchmove', e => {
+  if (!playing || swiped) return;
+  const dx = e.touches[0].clientX - tx;
+  const dy = e.touches[0].clientY - ty;
+  if (Math.abs(dx) > 28 || Math.abs(dy) > 28) {
+    swiped = true;
+    Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? goRight() : goLeft()) : (dy > 0 ? doSlide() : doJump());
+  }
+}, { passive: true });
+
+document.getElementById('fs-btn').addEventListener('click', () => {
+  !document.fullscreenElement ? document.documentElement.requestFullscreen().catch(() => {}) : document.exitFullscreen().catch(() => {});
+});
+
+function start() {
+  obstacles.forEach(o => scene.remove(o.mesh)); obstacles.length = 0;
+  acorns.forEach(a => scene.remove(a.mesh || a)); acorns.length = 0;
+  dustList.forEach(d => scene.remove(d.mesh)); dustList.length = 0;
+  lane = 1; player.position.set(0, 0.3, 0);
+  py = 0.3; vy = 0; jumping = false; sliding = false; onRoof = false;
+  score = 0; coins = 0; speed = 25; spawnT = 0; shake = 0;
+  scEl.textContent = '0'; coEl.textContent = '0';
+  boostBar.classList.remove('active');
+  overlay.style.display = 'none';
+  playing = true;
+  clock.getDelta();
+}
+
+function gameOver() {
+  playing = false; shake = 0.6; vib([80, 40, 120]);
+  boostBar.classList.remove('active');
+  const final = Math.floor(score);
+  if (final > best) { best = final; localStorage.setItem('piggy_hi', best); hiEl.textContent = best; }
+  submitOnlineScore(final);
+  titleEl.textContent = '💥 ВРЕЗАЛСЯ!';
+  subEl.innerHTML = `Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} 🌰</b>`;
+  startBtn.textContent = 'ИГРАТЬ СНОВА';
+  overlay.style.display = 'flex';
+}
+
+const sndBtn = document.getElementById('snd-btn');
+if (sndBtn) {
+  sndBtn.addEventListener('click', () => {
+    sfx.muted = !sfx.muted;
+    sndBtn.textContent = sfx.muted ? '🔇' : '🔊';
+  });
+}
+
+const swineherd = createSwineherd();
+swineherd.position.set(1.3, 0.3, 1.8);
+scene.add(swineherd);
+let chaseTimer = 0, railTimer = 0;
+
+let windGust = 0, windTimer = 0, windCooldown = 1.5, shattered = false;
+const debris = [];
+
+function shatterPiggy() {
+  shattered = true; playing = false; player.visible = false;
+  shake = 0.85; vib([120, 40, 150]); sfx.shatter();
+  boostBar.classList.remove('active');
+
+  const colors = [0xff9eb5, 0xff9eb5, 0xf06292, 0x2563eb, 0x3e2723];
+  for (let i = 0; i < 22; i++) {
+    const geo = i % 3 === 0 ? new THREE.BoxGeometry(0.32, 0.32, 0.32) : new THREE.SphereGeometry(0.22, 8, 8);
+    const part = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.4 }));
+    part.position.copy(player.position);
+    part.position.y += 0.6 + Math.random() * 0.6;
+    scene.add(part);
+    debris.push({
+      mesh: part,
+      vx: (Math.random() - 0.5) * 16 + windGust * 8,
+      vy: 6 + Math.random() * 11,
+      vz: (Math.random() - 0.5) * 14 + 6,
+      rx: (Math.random() - 0.5) * 14, ry: (Math.random() - 0.5) * 14
+    });
+  }
+
+  setTimeout(() => {
+    const final = Math.floor(score);
+    if (final > best) { best = final; localStorage.setItem('piggy_hi', best); hiEl.textContent = best; }
+  submitOnlineScore(final);
+    titleEl.textContent = '💥 СДУЛО С САПСАНА!';
+    subEl.innerHTML = `Свинка разлетелась на части!<br>Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} 🌰</b>`;
+    startBtn.textContent = 'СОБРАТЬСЯ И ИГРАТЬ';
+    overlay.style.display = 'flex';
+  }, 1150);
+}
+
+startBtn.addEventListener('click', () => {
+  debris.forEach(d => scene.remove(d.mesh)); debris.length = 0;
+  shattered = false; player.visible = true; windGust = 0; windTimer = 0; windCooldown = 0.45;
+  boostBar.style.background = ''; boostBar.textContent = '🚄 ЗАЦЕП НА САПСАНЕ • x2 ОЧКИ';
+  start(); chaseTimer = 5.5;
+  swineherd.position.set(player.position.x, 0.3, 3.2);
+  sfx.whistle();
+});
+
+const clearWind = () => {
+  if (windGust !== 0) {
+    windGust = 0; windCooldown = 2.0;
+    boostBar.style.background = ''; boostBar.textContent = '🚄 УДЕРЖАЛСЯ! • x2 ОЧКИ';
+  }
+};
+addEventListener('keydown', clearWind);
+addEventListener('touchmove', clearWind, { passive: true });
+const clock = new THREE.Clock();
+const demoTrain = createSapsan(30);
+demoTrain.position.set(LANES[2], 0, -160);
+scene.add(demoTrain);
+let menuT = 0;
+
+function updatePigAnim(dt, spd, isRoof) {
+  runT += dt * spd * 0.65;
+  const { legs, headG, tail, ears } = player.userData;
+  if (!jumping && !sliding) {
+    legs[0].rotation.x = Math.sin(runT) * 0.85;
+    legs[1].rotation.x = -Math.sin(runT) * 0.85;
+    legs[2].rotation.x = -Math.sin(runT) * 0.85;
+    legs[3].rotation.x = Math.sin(runT) * 0.85;
+    headG.position.y = 1.18 + Math.abs(Math.cos(runT)) * 0.06;
+    dustTimer -= dt;
+    if (dustTimer <= 0) { spawnDust(); dustTimer = 0.08; }
+  } else {
+    legs.forEach(l => l.rotation.x = 0.45);
+  }
+  tail.rotation.z = Math.sin(runT * 1.6) * 0.35;
+  ears.forEach((e, idx) => e.rotation.x = -0.3 - (isRoof ? 0.35 : 0) + Math.sin(runT + idx) * 0.1);
+}
+
+function updateSwineherdAnim() {
+  const t = runT * 1.1;
+  const { legs, rightArm, leftArm, headG, dog, dogLegs } = swineherd.userData;
+  legs[0].rotation.x = Math.sin(t) * 0.95;
+  legs[1].rotation.x = -Math.sin(t) * 0.95;
+  rightArm.rotation.x = -0.6 + Math.sin(t * 1.4) * 0.7;
+  leftArm.rotation.x = Math.sin(t) * 0.8;
+  headG.position.y = 1.95 + Math.abs(Math.cos(t)) * 0.07;
+  dog.position.y = Math.abs(Math.sin(t * 1.3)) * 0.14;
+  dogLegs[0].rotation.x = Math.sin(t * 1.3) * 0.9;
+  dogLegs[1].rotation.x = -Math.sin(t * 1.3) * 0.9;
+  dogLegs[2].rotation.x = -Math.sin(t * 1.3) * 0.9;
+  dogLegs[3].rotation.x = Math.sin(t * 1.3) * 0.9;
+}
+
+function enterBonusScene(sc) {
+  document.body.classList.add('in-cutscene');
+  activeCutscene = 'bonus';
+  cutTimer = 2.6;
+  cutStage.visible = true;
+  const { schoolProps, banyaProps, touristProps } = cutStage.userData;
+  schoolProps.visible = false; banyaProps.visible = false; touristProps.visible = (sc.id === 'shawarma' || sc.id === 'club');
+  cutBratan.visible = false; cutTouristGroup.visible = false;
+
+  player.visible = true;
+  player.scale.set(1, 1, 1);
+  player.position.set(80, 0.3, -1.2);
+  player.rotation.set(0, Math.PI, 0);
+
+  if (sc.msg.includes('🌰')) { coins += 3; coEl.textContent = coins; }
+  else { score += 100; }
+  showSubtitle(sc.msg, false);
+  vib([25, 25, 40]);
+}
+
+function enterCutscene(id) {
+  document.body.classList.add('in-cutscene');
+  activeCutscene = id;
+  cutTimer = 3.2;
+  cutStage.visible = true;
+  const { schoolProps, banyaProps, touristProps } = cutStage.userData;
+  schoolProps.visible = (id === 'school');
+  banyaProps.visible = (id === 'banya');
+  touristProps.visible = (id === 'tourist');
+  cutBratan.visible = (id === 'banya');
+  cutTouristGroup.visible = (id === 'tourist');
+
+  player.visible = true;
+  player.scale.set(1, 1, 1);
+  player.rotation.set(0, Math.PI, 0);
+  if (id === 'school') {
+    applySkin('black');
+    player.position.set(80, 0.3, -1.2);
+    score += 100;
+    showSubtitle('🏫 [ШКОЛА • ОДИНЦОВО]: «Пизда тебе, ГАЛДАА!» (+100)', false);
+  } else if (id === 'banya') {
+    player.position.set(79.6, 1.55, -1.5);
+    player.rotation.set(0, Math.PI / 2, Math.PI / 2); // лежит на массажном столе!
+    cutBratan.position.set(80.6, 0.2, -1.2);
+    cutBratan.rotation.y = Math.PI / 2;
+    score += 150;
+    showSubtitle('♨ [БРАТАН ИЗ БАНИ]: «КООЧЧ БРАТИШКА!» (+150)', false);
+  } else if (id === 'tourist') {
+    player.position.set(78.5, 0.3, -1.2);
+    player.rotation.y = Math.PI * 0.75;
+    coins += 5; coEl.textContent = coins;
+    showSubtitle('📻 [ТУРИСТ]: «ПОЗЫВНОЙ ТУРИСТ! НА СВЯЗИ, ПРИЁМ!» (+5 🌰)', true);
+  }
+  vib([30, 30, 50]);
+}
+
+function exitCutscene() {
+  document.body.classList.remove('in-cutscene');
+  activeCutscene = null;
+  cutStage.visible = false;
+  cutBratan.visible = false;
+  cutTouristGroup.visible = false;
+  player.position.set(LANES[lane], 0.3, 0);
+  player.rotation.set(0, 0, 0);
+  py = 0.3; vy = 0; jumping = false; sliding = false;
+  invulnTimer = 5.0;
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    if (obstacles[i].mesh.position.z > -60) {
+      scene.remove(obstacles[i].mesh);
+      obstacles.splice(i, 1);
+    }
+  }
+}
+
+const modalWrap = document.getElementById('modal-wrap');
+const modalTitle = document.getElementById('modal-title');
+const modalBody = document.getElementById('modal-body');
+document.getElementById('close-modal').addEventListener('click', () => modalWrap.classList.add('hidden'));
+
+const SKINS = [
+  { id: 'blue', name: '🐷 Классик', color: 0x2563eb, pig: 0xff9eb5 },
+  { id: 'black', name: '🕶️ Одинцово', color: 0x111827, pig: 0xfacc15 },
+  { id: 'gold', name: '👑 Золотой', color: 0xfacc15, pig: 0xfde047 },
+  { id: 'cyber', name: '⚡ Кибер-Свин', color: 0xec4899, pig: 0xf472b6 }
+];
+
+function applySkin(id) {
+  const s = SKINS.find(x => x.id === id) || SKINS[0];
+  const isGoldBody = (id === 'black' || id === 'gold');
+  player.children[0].material.color.setHex(s.pig);
+  player.children[0].material.metalness = isGoldBody ? 0.75 : 0.0;
+  player.children[0].material.roughness = isGoldBody ? 0.25 : 0.45;
+  player.children[1].material.color.setHex(s.color);
+  player.children[2].material.color.setHex(s.color);
+}
+applySkin(cfg.skin);
+
+sfx.muted = !cfg.sound;
+if (sndBtn) sndBtn.textContent = cfg.sound ? '🔊' : '🔇';
+renderer.shadowMap.enabled = cfg.highGfx;
+
+document.getElementById('open-top').addEventListener('click', async () => {
+  modalTitle.textContent = '🏆 Таблица лидеров';
+  modalBody.innerHTML = '<p style="text-align:center;color:#94a3b8">Загрузка рекордов...</p>';
+  modalWrap.classList.remove('hidden');
+  const list = await getLeaderboard();
+  modalBody.innerHTML = list.map((r, i) => `
+    <div class="lb-row ${r.nick === cfg.nick ? 'me' : ''}">
+      <span>${i + 1}. ${r.nick}</span>
+      <span>${r.score} 🏁</span>
+    </div>
+  `).join('');
+});
+
+document.getElementById('open-skins').addEventListener('click', () => {
+  modalTitle.textContent = '🎨 Выбор образа';
+  modalBody.innerHTML = '<div class="skin-grid">' + SKINS.map(s => `
+    <div class="skin-item ${cfg.skin === s.id ? 'active' : ''}" data-skin="${s.id}">
+      <div style="font-size:24px;margin-bottom:4px">${s.name.split(' ')[0]}</div>
+      <div>${s.name.split(' ')[1]}</div>
+    </div>
+  `).join('') + '</div>';
+  modalWrap.classList.remove('hidden');
+  modalBody.querySelectorAll('.skin-item').forEach(el => {
+    el.addEventListener('click', () => {
+      cfg.skin = el.dataset.skin;
+      saveCfg();
+      applySkin(cfg.skin);
+      modalBody.querySelectorAll('.skin-item').forEach(x => x.classList.remove('active'));
+      el.classList.add('active');
+    });
+  });
+});
+
+document.getElementById('open-cfg').addEventListener('click', () => {
+  modalTitle.textContent = '⚙️ Настройки';
+  modalBody.innerHTML = `
+    <div class="cfg-row"><span>Никнейм</span><input id="cfg-nick" class="cfg-input" value="${cfg.nick}" maxlength="16"></div>
+    <div class="cfg-row"><span>Звуки игры</span><input id="cfg-snd" type="checkbox" ${cfg.sound ? 'checked' : ''}></div>
+    <div class="cfg-row"><span>Озвучка фраз</span><input id="cfg-voc" type="checkbox" ${cfg.voice ? 'checked' : ''}></div>
+    <div class="cfg-row"><span>Вибрация</span><input id="cfg-vib" type="checkbox" ${cfg.vibro ? 'checked' : ''}></div>
+    <div class="cfg-row"><span>Тени (графика)</span><input id="cfg-gfx" type="checkbox" ${cfg.highGfx ? 'checked' : ''}></div>
+  `;
+  modalWrap.classList.remove('hidden');
+  document.getElementById('cfg-nick').addEventListener('input', e => { cfg.nick = e.target.value.trim() || 'Свин'; saveCfg(); });
+  document.getElementById('cfg-snd').addEventListener('change', e => { cfg.sound = e.target.checked; sfx.muted = !cfg.sound; if (sndBtn) sndBtn.textContent = cfg.sound ? '🔊' : '🔇'; saveCfg(); });
+  document.getElementById('cfg-voc').addEventListener('change', e => { cfg.voice = e.target.checked; saveCfg(); });
+  document.getElementById('cfg-vib').addEventListener('change', e => { cfg.vibro = e.target.checked; saveCfg(); });
+  document.getElementById('cfg-gfx').addEventListener('change', e => { cfg.highGfx = e.target.checked; renderer.shadowMap.enabled = cfg.highGfx; saveCfg(); });
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const dayPhase = (clock.elapsedTime * 0.1) % (Math.PI * 2); // полный цикл ~62 сек
+  const sunHeight = Math.sin(dayPhase); // от 1 (полдень) до -1 (полночь)
+  const dayFactor = THREE.MathUtils.clamp((sunHeight + 0.35) / 1.35, 0, 1);
+  const sunsetFactor = Math.max(0, 1 - Math.abs(sunHeight) * 3.2);
+
+  const skyColor = new THREE.Color(0x090d16).lerp(new THREE.Color(0x7dd3fc), dayFactor);
+  if (sunsetFactor > 0.01) skyColor.lerp(new THREE.Color(0xf97316), sunsetFactor * 0.55);
+
+  scene.background.copy(skyColor);
+  scene.fog.color.copy(skyColor);
+  ambLight.intensity = 0.28 + dayFactor * 0.45;
+  sun.intensity = 0.25 + dayFactor * 1.05;
+  sun.color.setHex(sunsetFactor > 0.25 ? 0xfdba74 : (dayFactor > 0.2 ? 0xfffbeb : 0x60a5fa));
+  sun.position.set(Math.cos(dayPhase) * 30, 15 + Math.abs(sunHeight) * 30, 22);
+  if (subHideT > 0) { subHideT -= dt; if (subHideT <= 0 && subBox) subBox.style.display = 'none'; }
+
+  if (activeCutscene) {
+    cutTimer -= dt;
+    runT += dt * 8;
+    player.userData.headG.rotation.z = Math.sin(runT) * 0.15;
+    player.userData.tail.rotation.z = Math.sin(runT * 2) * 0.4;
+
+    if (activeCutscene === 'banya') {
+      if (cutBratan.children[4]) cutBratan.children[4].rotation.x = Math.sin(runT * 2.5) * 0.8;
+      if (Math.random() < 0.45) {
+        const steam = new THREE.Mesh(dustGeo, dustMat.clone());
+        steam.position.set(80 + (Math.random() - 0.5) * 4, 1 + Math.random() * 2, -1.5);
+        steam.scale.setScalar(2.4);
+        scene.add(steam);
+        dustList.push({ mesh: steam, life: 0.7, vy: 1.8 });
+      }
+    } else if (activeCutscene === 'tourist') {
+      cutTouristGroup.position.y = 0.2 + Math.abs(Math.sin(runT)) * 0.12;
+      cutStage.userData.fire.scale.y = 0.9 + Math.sin(runT * 3) * 0.2;
+    }
+
+    for (let i = dustList.length - 1; i >= 0; i--) {
+      const p = dustList[i]; p.life -= dt; p.mesh.position.y += p.vy * dt;
+      p.mesh.material.opacity = Math.max(0, p.life * 1.4);
+      if (p.life <= 0) { scene.remove(p.mesh); dustList.splice(i, 1); }
+    }
+
+    camera.position.set(80 + Math.sin(cutTimer) * 1.2, 3.2, 4.8);
+    camera.lookAt(80, 1.4, -1.5);
+
+    if (cutTimer <= 0) exitCutscene();
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if (cfg.highGfx && !isMobile) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
+    return;
+  }
+
+  if (playing) {
+    demoTrain.visible = false;
+    speed = Math.min(52, 25 + score * 0.015);
+    score += dt * speed * 0.5 * (onRoof ? 2 : 1);
+    scEl.textContent = Math.floor(score);
+
+    railTimer -= dt * speed;
+    if (railTimer <= 0) { sfx.railClack(); railTimer = 18; }
+
+    sleepers.forEach(s => { s.position.z += speed * dt; if (s.position.z > 20) s.position.z -= 220; });
+    trees.forEach(t => { t.position.z += speed * dt; if (t.position.z > 20) t.position.z -= 220; });
+    scenicActive.forEach(sc => {
+      sc.mesh.position.z += speed * dt;
+      sc.portal.position.z = sc.mesh.position.z;
+      sc.portal.children[0].rotation.z += dt * 3;
+
+      if (!sc.shouted && sc.mesh.position.z > -15 && sc.mesh.position.z < 5) {
+        sc.shouted = true;
+        showSubtitle(sc.msg.replace(/\s*\(\+.*?\)/, ''), false);
+      }
+
+      if (Math.abs(player.position.x - LANES[sc.lane]) < 1.1 && Math.abs(sc.portal.position.z) < 1.5 && py < 2.2) {
+        sc.mesh.position.z = -560 - Math.random() * 140;
+        sc.portal.position.z = sc.mesh.position.z;
+        sc.shouted = false;
+        enterBonusScene(sc);
+        return;
+      }
+
+      if (sc.mesh.position.z > 35) {
+        scene.remove(sc.mesh, sc.portal);
+        const next = scenicPool[Math.floor(Math.random() * scenicPool.length)];
+        const nm = next.fn();
+        if (next.side === 1) nm.rotation.y = Math.PI;
+        const nz = -540 - Math.random() * 150;
+        nm.position.set(next.x, 0, nz);
+        const np = createPortalZone(next.color);
+        np.position.set(LANES[next.lane], 0.3, nz);
+        scene.add(nm, np);
+        Object.assign(sc, next, { mesh: nm, portal: np, shouted: false });
+      }
+    });
+    if (subHideT > 0) { subHideT -= dt; if (subHideT <= 0 && subBox) subBox.style.display = 'none'; }
+    landmarks.forEach(lm => {
+      lm.mesh.position.z += speed * dt;
+      if (lm.portal) {
+        lm.portal.position.z = lm.mesh.position.z;
+        lm.portal.children[0].rotation.z += dt * 3;
+      }
+
+      if (!lm.shouted && lm.mesh.position.z > -18 && lm.mesh.position.z < 5) {
+        lm.shouted = true;
+        showSubtitle(lm.msg, lm.radio);
+      }
+
+      if (lm.portal && Math.abs(player.position.x - LANES[lm.lane]) < 1.1 && Math.abs(lm.portal.position.z) < 1.5 && py < 2.2) {
+        lm.mesh.position.z -= lm.zStep;
+        lm.portal.position.z = lm.mesh.position.z;
+        lm.shouted = false;
+        enterCutscene(lm.id);
+        return;
+      }
+
+      if (lm.mesh.position.z > 30) {
+        lm.mesh.position.z -= lm.zStep;
+        if (lm.portal) lm.portal.position.z = lm.mesh.position.z;
+        lm.shouted = false;
+      }
+    });
+
+    const targetX = LANES[lane] + (windGust * 0.65);
+    player.position.x += (targetX - player.position.x) * Math.min(1, dt * 16);
+    player.rotation.z = (player.position.x - LANES[lane]) * 0.25 + (windGust * 0.35);
+
+    if (sliding) {
+      slideT -= dt;
+      player.scale.y += (0.42 - player.scale.y) * dt * 22;
+      if (slideT <= 0) sliding = false;
+    } else {
+      player.scale.y += (1.0 - player.scale.y) * dt * 16;
+    }
+
+    spawnT -= dt * speed;
+    if (spawnT <= 0) { spawnWave(); spawnT = 75 + Math.random() * 20; }
+
+    let floor = 0.3, roofNow = false;
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const o = obstacles[i];
+      o.mesh.position.z += (speed + o.bonus) * dt;
+      const zF = o.mesh.position.z + o.len / 2;
+      const zB = o.mesh.position.z - o.len / 2;
+
+      if (Math.abs(player.position.x - LANES[o.lane]) < 1.15 && zF > -0.7 && zB < 0.7) {
+        if (o.type === 'ramp') {
+          const progress = THREE.MathUtils.clamp(zF / o.len, 0, 1);
+          const rampY = 0.3 + progress * 3.0;
+          if (py < rampY + 0.5) { floor = rampY; py = Math.max(py, rampY); jumping = false; vy = 0; }
+        } else if (o.type === 'sapsan') {
+          if (py >= o.h - 0.5) { floor = o.h; roofNow = true; }
+          else { sfx.crash(); gameOver(); return; }
+        } else if (o.type === 'low' && py < o.h - 0.15) { sfx.crash(); gameOver(); return; }
+        else if (o.type === 'high' && !sliding && py < o.h) { sfx.crash(); gameOver(); return; }
+      }
+      if (zB > 25) { scene.remove(o.mesh); obstacles.splice(i, 1); }
+    }
+
+    if (roofNow !== onRoof) {
+      onRoof = roofNow;
+      boostBar.classList.toggle('active', onRoof);
+      if (onRoof) {
+        shake = 0.25; vib(35); sfx.sapsanHorn();
+        windCooldown = 0.45; windGust = 0;
+        boostBar.style.background = ''; boostBar.textContent = '🚄 ЗАЦЕП НА САПСАНЕ • x2 ОЧКИ';
+      } else { windGust = 0; }
+    }
+
+    if (onRoof) {
+      if (windGust === 0) {
+        windCooldown -= dt;
+        if (windCooldown <= 0) {
+          if (Math.random() < 0.8) {
+            windGust = Math.random() > 0.5 ? 1 : -1;
+            windTimer = 1.15; shake = 0.35; vib([40, 30, 40]); sfx.windWarn();
+            boostBar.style.background = 'linear-gradient(90deg, #d97706, #b45309)';
+            boostBar.textContent = windGust > 0 ? '⚠️ СНОСИТ ВПРАВО! СВАЙП!' : '⚠️ СНОСИТ ВЛЕВО! СВАЙП!';
+          } else { windCooldown = 0.6; }
+        }
+      } else {
+        windTimer -= dt; shake = 0.15;
+        if (windTimer <= 0) { shatterPiggy(); return; }
+      }
+    }
+
+    if (py > floor || vy > 0) {
+      py += vy * dt; vy -= 50 * dt;
+      if (py <= floor) {
+        if (jumping && vy < -12) shake = 0.18;
+        py = floor; vy = 0; jumping = false;
+      }
+    } else { py = floor; jumping = false; }
+    player.position.y = py;
+
+    updatePigAnim(dt, speed, onRoof);
+
+    if (chaseTimer > 0) {
+      chaseTimer -= dt;
+      swineherd.visible = true;
+      swineherd.position.x += (player.position.x - swineherd.position.x) * dt * 8;
+      swineherd.position.y = 0.3;
+      swineherd.position.z += ((chaseTimer > 1.5 ? 2.6 : 12.0) - swineherd.position.z) * dt * 3;
+      updateSwineherdAnim();
+    } else { swineherd.visible = false; }
+
+    for (let i = acorns.length - 1; i >= 0; i--) {
+      const item = acorns[i];
+      const a = item.mesh || item;
+      const bns = item.bonus || 0;
+      a.position.z += (speed + bns) * dt; a.rotation.y += dt * 3.5;
+      const dx = player.position.x - a.position.x, dy = (player.position.y + 0.8) - a.position.y, dz = player.position.z - a.position.z;
+      if (dx * dx + dy * dy + dz * dz < 1.8) {
+        coins++; score += 25; coEl.textContent = coins; vib(15); sfx.coin();
+        scene.remove(a); acorns.splice(i, 1); continue;
+      }
+      if (a.position.z > 20) { scene.remove(a); acorns.splice(i, 1); }
+    }
+
+    const targetFov = onRoof ? 72 : 60;
+    if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov += (targetFov - camera.fov) * dt * 5; camera.updateProjectionMatrix(); }
+
+    const sx = shake > 0 ? (Math.random() - 0.5) * shake : 0, sy = shake > 0 ? (Math.random() - 0.5) * shake : 0;
+    if (shake > 0) shake = Math.max(0, shake - dt * 2.2);
+    camera.position.y += (6.2 + (py - 0.3) * 0.78 - camera.position.y) * dt * 7 + sy;
+    camera.position.x += (player.position.x * 0.45 - camera.position.x) * dt * 7 + sx;
+    camera.position.z += (11 - camera.position.z) * dt * 7;
+    camera.lookAt(player.position.x * 0.25, 2 + (py - 0.3) * 0.5, -10);
+  } else if (!shattered) {
+    menuT += dt; const demoSpd = 22;
+    sleepers.forEach(s => { s.position.z += demoSpd * dt; if (s.position.z > 20) s.position.z -= 220; });
+    trees.forEach(t => { t.position.z += demoSpd * dt; if (t.position.z > 20) t.position.z -= 220; });
+    player.visible = true; player.position.x += (-0.5 - player.position.x) * dt * 5; player.position.y = 0.3;
+    player.rotation.z = Math.sin(menuT * 2) * 0.05; player.scale.y = 1;
+    updatePigAnim(dt, demoSpd, false);
+    swineherd.visible = true; swineherd.position.set(1.15, 0.3, 1.4); updateSwineherdAnim();
+    demoTrain.visible = true; demoTrain.position.z += 48 * dt;
+    if (demoTrain.position.z > 45) { demoTrain.position.z = -180; demoTrain.position.x = LANES[2]; }
+    const camAngle = Math.sin(menuT * 0.65) * 0.55 - 0.25;
+    camera.position.x += (Math.sin(camAngle) * 5.8 - camera.position.x) * dt * 3;
+    camera.position.y += (2.9 - camera.position.y) * dt * 3;
+    camera.position.z += (Math.cos(camAngle) * 5.8 - camera.position.z) * dt * 3;
+    camera.lookAt(0.2, 1.4, 0.2);
+  }
+
+  for (let i = debris.length - 1; i >= 0; i--) {
+    const d = debris[i];
+    d.mesh.position.x += d.vx * dt; d.mesh.position.y += d.vy * dt; d.mesh.position.z += d.vz * dt;
+    d.vy -= 32 * dt; d.mesh.rotation.x += d.rx * dt; d.mesh.rotation.y += d.ry * dt;
+    if (d.mesh.position.y < 0.45) { d.mesh.position.y = 0.45; d.vy = Math.abs(d.vy) * 0.45; d.vx *= 0.75; d.vz *= 0.75; }
+  }
+
+  for (let i = dustList.length - 1; i >= 0; i--) {
+    const p = dustList[i]; p.life -= dt; p.mesh.position.y += p.vy * dt; p.mesh.position.z += 14 * dt;
+    p.mesh.scale.multiplyScalar(1.03); p.mesh.material.opacity = Math.max(0, p.life * 2);
+    if (p.life <= 0) { scene.remove(p.mesh); dustList.splice(i, 1); }
+  }
+
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if (cfg.highGfx && !isMobile) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
+}
+
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
+animate();

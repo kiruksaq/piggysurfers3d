@@ -1,0 +1,63 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Piggy Surfers 3D — Сапсан</title>
+  <link rel="stylesheet" href="style.css">
+    <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="canvas-wrap"></div><div id="cine-bars"></div>
+
+  <div id="hud">
+    <div class="hud-left">
+      <div class="badge">🏁 <span id="score">0</span></div>
+      <div class="badge">🌰 <span id="coins">0</span></div>
+    </div>
+    <div class="hud-right">
+      <div class="badge best">🏆 <span id="best">0</span></div>
+      <button id="snd-btn" aria-label="Sound">🔊</button>
+      <button id="fs-btn" aria-label="Fullscreen">⛶</button>
+    </div>
+  </div>
+
+  <div id="boost-bar">🚄 ЗАЦЕП НА САПСАНЕ • x2 ОЧКИ</div>
+
+  <div id="overlay" class="live-menu">
+    <div class="logo-box">
+      <div class="tag">🚄 САПСАН • ОДИНЦОВО EDITION</div>
+      <h1 id="title">PIGGY SURFERS</h1>
+      <p id="subtitle">Убегай от Свинопаса, зацепись за «Сапсан» и загляни в баню!</p>
+    </div>
+
+    <div class="bottom-panel">
+      <div class="menu-row">
+        <button class="sec-btn" id="open-top">🏆 ТОП</button>
+        <button class="sec-btn" id="open-skins">🎨 СКИНЫ</button>
+        <button class="sec-btn" id="open-cfg">⚙️ ОПЦИИ</button>
+      </div>
+      <button id="start-btn">▶ ИГРАТЬ</button>
+    </div>
+  </div>
+
+  <div id="modal-wrap" class="hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="modal-title">Заголовок</h2>
+        <button id="close-modal">✕</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
