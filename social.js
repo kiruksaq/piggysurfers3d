@@ -22,7 +22,7 @@ export function speakPhrase(text) {
   if (!cfg.voice || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
-    const clean = text.replace(/\[.*?\]|\(.*?\)|[🏫♨📻«»]/g, '').trim();
+    const clean = text.replace(/\[.*?\]|\(.*?\)|[🏫♨📻🥙⑤🔧🚉📡🏢💦🪩«»]/g, '').trim();
     const u = new SpeechSynthesisUtterance(clean);
     u.lang = 'ru-RU';
     u.rate = 1.08;
@@ -31,45 +31,59 @@ export function speakPhrase(text) {
   } catch (e) {}
 }
 
-// Онлайн-таблица лидеров (с облачной синхронизацией + локальным кэшем)
-const API_URL = 'https://kvdb.io';
-const BOT_SCORES = [
-  { nick: 'Позывной Турист', score: 8450 },
-  { nick: 'Братан из Бани', score: 6200 },
-  { nick: 'Галда Одинцово', score: 4800 },
-  { nick: 'Машинист Сапсана', score: 3100 },
-  { nick: 'Свинопас Петрович', score: 1950 }
-];
+const API_URL = 'https://api.jsonbin.io/v3/b/6b1c32ce75de94618d53d7a9';
+const API_KEY = '$2a$10$Ra8KgR5GTzCOcGcf6dNow.tnMBoh5/52ufKVaJcpkazJv.USbzhWC';
 
 export async function submitOnlineScore(score) {
   if (score <= 0) return;
   const local = JSON.parse(localStorage.getItem('piggy_board') || '[]');
   local.push({ nick: cfg.nick, score });
-  local.sort((a, b) => b.score - a.score);
-  localStorage.setItem('piggy_board', JSON.stringify(local.slice(0, 15)));
+  localStorage.setItem('piggy_board', JSON.stringify(local));
 
   try {
-    const res = await fetch(API_URL);
-    let board = res.ok ? await res.json() : [];
-    if (!Array.isArray(board)) board = [];
+    const res = await fetch(API_URL + '/latest', {
+      headers: { 'X-Master-Key': API_KEY }
+    });
+    let board = [];
+    if (res.ok) {
+      const data = await res.json();
+      board = Array.isArray(data.record) ? data.record : [];
+    }
     board.push({ nick: cfg.nick, score });
-    board.sort((a, b) => b.score - a.score);
-    board = board.slice(0, 20);
-    await fetch(API_URL, { method: 'POST', body: JSON.stringify(board) });
+    const map = new Map();
+    board.forEach(item => {
+      if (!item || !item.nick) return;
+      const prev = map.get(item.nick) || 0;
+      if (item.score > prev) map.set(item.nick, item.score);
+    });
+    const cleanBoard = Array.from(map.entries())
+      .map(([nick, score]) => ({ nick, score }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 20);
+
+    await fetch(API_URL, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Master-Key': API_KEY
+      },
+      body: JSON.stringify(cleanBoard)
+    });
   } catch (e) {}
 }
 
 export async function getLeaderboard() {
-  let merged = [...BOT_SCORES, ...JSON.parse(localStorage.getItem('piggy_board') || '[]')];
+  let merged = [...JSON.parse(localStorage.getItem('piggy_board') || '[]')];
   try {
-    const res = await fetch(API_URL);
+    const res = await fetch(API_URL + '/latest', {
+      headers: { 'X-Master-Key': API_KEY }
+    });
     if (res.ok) {
-      const cloud = await res.json();
-      if (Array.isArray(cloud)) merged = [...merged, ...cloud];
+      const data = await res.json();
+      if (Array.isArray(data.record)) merged = [...merged, ...data.record];
     }
   } catch (e) {}
 
-  // Оставляем лучший результат каждого игрока
   const map = new Map();
   merged.forEach(item => {
     if (!item || !item.nick) return;
