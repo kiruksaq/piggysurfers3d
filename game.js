@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { createPiggy, createSapsan, createRamp, createBarrier, createAcorn, createTree, createSwineherd, createOdintsovoSchool, createBanyaWithBratan, createTourist, createPortalZone, createCutsceneStage, createShawarma, createPyaterochka, createGarages, createStation, createRadioTower, createKhrushchyovka, createCarWash, createVillageClub } from './models.js';
 import { sfx } from './audio.js';
 import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard } from './social.js';
+import { mpState, hostRoom, joinRoom, sendSync } from './multiplayer.js';
 
 const LANE_W = 3.2;
 const LANES = [-LANE_W, 0, LANE_W];
@@ -293,6 +294,7 @@ function start() {
 }
 
 function gameOver() {
+  sendSync({ alive: false, score: Math.floor(score) });
   playing = false; shake = 0.6; vib([80, 40, 120]);
   boostBar.classList.remove('active');
   const final = Math.floor(score);
@@ -321,6 +323,7 @@ let windGust = 0, windTimer = 0, windCooldown = 1.5, shattered = false;
 const debris = [];
 
 function shatterPiggy() {
+  sendSync({ alive: false, score: Math.floor(score) });
   shattered = true; playing = false; player.visible = false;
   shake = 0.85; vib([120, 40, 150]); sfx.shatter();
   boostBar.classList.remove('active');
@@ -559,6 +562,88 @@ document.getElementById('open-cfg').addEventListener('click', () => {
   document.getElementById('cfg-gfx').addEventListener('change', e => { cfg.highGfx = e.target.checked; renderer.shadowMap.enabled = cfg.highGfx; saveCfg(); });
 });
 
+const rivalPig = createPiggy();
+rivalPig.visible = false;
+scene.add(rivalPig);
+
+const rivalTagCanvas = document.createElement('canvas');
+rivalTagCanvas.width = 256; rivalTagCanvas.height = 64;
+const rivalTagCtx = rivalTagCanvas.getContext('2d');
+const rivalTagTex = new THREE.CanvasTexture(rivalTagCanvas);
+const rivalTagSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: rivalTagTex, transparent: true }));
+rivalTagSprite.position.set(0, 2.35, 0);
+rivalTagSprite.scale.set(2.2, 0.55, 1);
+rivalPig.add(rivalTagSprite);
+
+let lastTagNick = '';
+function updateRivalAppearance() {
+  const r = mpState.rival;
+  const s = SKINS.find(x => x.id === r.skin) || SKINS[3];
+  const isGold = (r.skin === 'black' || r.skin === 'gold');
+  rivalPig.children[0].material.color.setHex(s.pig);
+  rivalPig.children[0].material.metalness = isGold ? 0.75 : 0.0;
+  rivalPig.children[1].material.color.setHex(s.color);
+  rivalPig.children[2].material.color.setHex(s.color);
+
+  if (r.nick !== lastTagNick) {
+    lastTagNick = r.nick;
+    rivalTagCtx.clearRect(0, 0, 256, 64);
+    rivalTagCtx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+    rivalTagCtx.beginPath(); rivalTagCtx.roundRect(16, 10, 224, 44, 14); rivalTagCtx.fill();
+    rivalTagCtx.fillStyle = '#c4b5fd';
+    rivalTagCtx.font = 'bold 24px sans-serif';
+    rivalTagCtx.textAlign = 'center';
+    rivalTagCtx.fillText(r.nick.slice(0, 14), 128, 40);
+    rivalTagTex.needsUpdate = true;
+  }
+}
+
+const rivalHud = document.getElementById('rival-hud');
+const rivalNameEl = document.getElementById('rival-name');
+const rivalScoreEl = document.getElementById('rival-score');
+
+window.startMultiplayerRun = () => {
+  modalWrap.classList.add('hidden');
+  startBtn.click();
+};
+
+document.getElementById('open-mp').addEventListener('click', () => {
+  modalTitle.textContent = '⚔️ Дуэль онлайн (1 на 1)';
+  modalBody.innerHTML = `
+    <p style="font-size:13px;color:#cbd5e1;margin-top:0">Создай комнату и скинь 6-значный код другу — побежите параллельно по одной трассе!</p>
+    <button id="mp-host-btn" style="width:100%;padding:12px;border-radius:12px;border:none;background:#22c55e;color:#fff;font-weight:900;font-size:15px;cursor:pointer;margin-bottom:12px">📡 Создать комнату</button>
+    <div id="mp-status" style="text-align:center;font-weight:800;color:#fde047;margin-bottom:12px"></div>
+    <div style="display:flex;gap:8px">
+      <input id="mp-code-in" class="cfg-input" style="flex:1;text-transform:uppercase" placeholder="Код (напр. PIG-482)" maxlength="8">
+      <button id="mp-join-btn" style="padding:10px 16px;border-radius:12px;border:none;background:#8b5cf6;color:#fff;font-weight:900;cursor:pointer">Войти</button>
+    </div>
+  `;
+  modalWrap.classList.remove('hidden');
+
+  const stEl = document.getElementById('mp-status');
+  document.getElementById('mp-host-btn').addEventListener('click', () => {
+    stEl.textContent = 'Создание комнаты...';
+    hostRoom(
+      code => { stEl.innerHTML = `Код комнаты: <span style="font-size:20px;background:#0f172a;padding:4px 10px;border-radius:8px;user-select:text">${code}</span><br><span style="font-size:12px;color:#94a3b8">Ждём подключения друга...</span>`; },
+      () => { window.startMultiplayerRun(); },
+      () => { rivalHud.classList.remove('active'); rivalPig.visible = false; }
+    );
+  });
+
+  document.getElementById('mp-join-btn').addEventListener('click', () => {
+    const val = document.getElementById('mp-code-in').value;
+    if (!val) return;
+    stEl.textContent = 'Подключение к другу...';
+    joinRoom(
+      val,
+      () => { window.startMultiplayerRun(); },
+      err => { stEl.textContent = 'Ошибка: ' + err; },
+      () => { rivalHud.classList.remove('active'); rivalPig.visible = false; }
+    );
+  });
+});
+
+let mpSyncTimer = 0;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -760,6 +845,36 @@ function animate() {
     player.position.y = py;
 
     updatePigAnim(dt, speed, onRoof);
+    if (mpState.active) {
+      rivalHud.classList.add('active');
+      rivalNameEl.textContent = mpState.rival.nick;
+      rivalScoreEl.textContent = Math.floor(mpState.rival.score || 0);
+
+      mpSyncTimer -= dt;
+      if (mpSyncTimer <= 0) {
+        sendSync({ x: player.position.x, y: player.position.y, scaleY: player.scale.y, score: Math.floor(score), alive: true });
+        mpSyncTimer = 0.05;
+      }
+
+      if (mpState.rival.alive) {
+        rivalPig.visible = true;
+        updateRivalAppearance();
+        rivalPig.position.x += (mpState.rival.x - rivalPig.position.x) * Math.min(1, dt * 15);
+        rivalPig.position.y += (mpState.rival.y - rivalPig.position.y) * Math.min(1, dt * 15);
+        rivalPig.position.z = -0.35;
+        rivalPig.scale.y = mpState.rival.scaleY || 1;
+        const rLegs = rivalPig.userData.legs;
+        rLegs[0].rotation.x = Math.sin(runT) * 0.85;
+        rLegs[1].rotation.x = -Math.sin(runT) * 0.85;
+        rLegs[2].rotation.x = -Math.sin(runT) * 0.85;
+        rLegs[3].rotation.x = Math.sin(runT) * 0.85;
+      } else {
+        rivalPig.visible = false;
+      }
+    } else {
+      rivalHud.classList.remove('active');
+      rivalPig.visible = false;
+    }
 
     if (chaseTimer > 0) {
       chaseTimer -= dt;
