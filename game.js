@@ -6,6 +6,7 @@ import { createPiggy, createSapsan, createRamp, createBarrier, createAcorn, crea
 import { sfx } from './audio.js';
 import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard } from './social.js';
 import { mpState, hostRoom, joinRoom, sendSync } from './multiplayer.js';
+import { setupAAAGraphics } from './aaa_gfx.js';
 
 const LANE_W = 3.2;
 const LANES = [-LANE_W, 0, LANE_W];
@@ -53,7 +54,7 @@ const ambLight = new THREE.AmbientLight(0xffffff, 0.7); scene.add(ambLight);
 const sun = new THREE.DirectionalLight(0xfffbeb, 1.25);
 sun.position.set(22, 45, 22);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
+const isMobShadow = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent); sun.shadow.mapSize.set(isMobShadow ? 1024 : 2048, isMobShadow ? 1024 : 2048); sun.shadow.bias = -0.0005;
 const d = 38;
 sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
 sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
@@ -644,6 +645,7 @@ document.getElementById('open-mp').addEventListener('click', () => {
 });
 
 let mpSyncTimer = 0;
+const aaaCtrl = setupAAAGraphics(renderer, scene);
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -712,6 +714,7 @@ function animate() {
     if (railTimer <= 0) { sfx.railClack(); railTimer = 18; }
 
     sleepers.forEach(s => { s.position.z += speed * dt; if (s.position.z > 20) s.position.z -= 220; });
+    aaaCtrl.updateAAA(dt, speed, onRoof, player.position);
     trees.forEach(t => { t.position.z += speed * dt; if (t.position.z > 20) t.position.z -= 220; });
     scenicActive.forEach(sc => {
       sc.mesh.position.z += speed * dt;
