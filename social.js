@@ -134,6 +134,7 @@ export function logoutAccount() {
 
 export async function fetchStoreForShop() { return await fetchStore(); }
 export async function putStoreForShop(s) { await putStore(s); }
+export async function submitOnlineScore(score) {
   if (score <= 0) return;
   const local = JSON.parse(localStorage.getItem('piggy_board') || '[]');
   local.push({ nick: cfg.nick, score });
@@ -148,11 +149,9 @@ export async function putStoreForShop(s) { await putStore(s); }
     if (res.ok) {
       const data = await res.json();
       const rec = data.record;
-      // Поддержка старого и нового формата
       board = Array.isArray(rec) ? rec : (Array.isArray(rec?.board) ? rec.board : []);
       if (rec && Array.isArray(rec.users)) users = rec.users;
     }
-    board.push({ nick: cfg.nick, score });
     const map = new Map();
     board.forEach(item => {
       if (!item || !item.nick) return;
