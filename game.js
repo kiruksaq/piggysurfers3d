@@ -691,28 +691,7 @@ document.getElementById('open-top').addEventListener('click', async () => {
   `).join('');
 });
 
-document.getElementById('open-skins').addEventListener('click', () => {
-  setModalTitle('palette', 'Выбор образа');
-  const owned = ownedItems();
-  modalBody.innerHTML = '<div class="skin-grid">' + SKINS.map(s => `
-    <div class="skin-item ${cfg.skin === s.id ? 'active' : ''}" data-skin="${s.id}">
-      <svg class="icon sk-ic"><use href="#i-${s.icon}"/></svg>
-      <div>${s.name}</div>
-      ${owned.includes('skin_' + s.id) ? '' : '<div style="font-size:11px;color:#fbbf24;font-weight:800">В магазине</div>'}
-    </div>
-  `).join('') + '</div>';
-  modalWrap.classList.remove('hidden');
-  modalBody.querySelectorAll('.skin-item').forEach(el => {
-    el.addEventListener('click', () => {
-      if (!ownedItems().includes('skin_' + el.dataset.skin)) return;
-      cfg.skin = el.dataset.skin;
-      saveCfg();
-      applySkin(cfg.skin);
-      modalBody.querySelectorAll('.skin-item').forEach(x => x.classList.remove('active'));
-      el.classList.add('active');
-    });
-  });
-});
+// Обработчик скинов удален — функционал перенесен в магазин
 
 // ── Магазин за жёлуди ────────────────────────────────────────────────────────
 // Баланс и покупки хранятся в профиле аккаунта (JSONBin). Гостям магазин недоступен.
