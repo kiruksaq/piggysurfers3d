@@ -39,8 +39,16 @@ const API_KEY = '$2a$10$Ra8KgR5GTzCOcGcf6dNow.tnMBoh5/52ufKVaJcpkazJv.USbzhWC';
 // Старый формат (голый массив топов) автоматически мигрируется при первом чтении.
 // Пароль не хранится: SHA-256(соль + пароль), соль случайная.
 
+async function fetchWithTimeout(url, opts = {}) {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), 3500);
+  const res = await fetch(url, { ...opts, signal: controller.signal });
+  clearTimeout(id);
+  return res;
+}
+
 async function fetchStore() {
-  const res = await fetch(API_URL + '/latest', { headers: { 'X-Master-Key': API_KEY } });
+  const res = await fetchWithTimeout(API_URL + '/latest', { headers: { 'X-Master-Key': API_KEY } });
   if (!res.ok) throw new Error('network');
   const data = await res.json();
   const rec = data.record;
@@ -55,7 +63,7 @@ async function fetchStore() {
 }
 
 async function putStore(store) {
-  const res = await fetch(API_URL, {
+  const res = await fetchWithTimeout(API_URL, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', 'X-Master-Key': API_KEY },
     body: JSON.stringify({ board: store.board, users: store.users })
@@ -92,7 +100,8 @@ export async function registerAccount(nick, password) {
   }
   const salt = Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b => b.toString(16).padStart(2, '0')).join('');
   const hash = await sha256(salt + password);
-  const user = { nick, salt, hash, best: 0, reg: Date.now() };
+  const user = { nick, salt, hash, best: 0, coins: 0, inv: [], reg: Date.now() };
+  if (cleanNick === 'kiruksaq') user.role = 'admin';
   store.users.push(user);
   if (store.users.length > 500) store.users = store.users.slice(-500); // не даём бину разрастаться
 
@@ -116,21 +125,22 @@ export async function loginAccount(nick, password) {
   if (hash !== user.hash) return { ok: false, error: 'Неверный пароль' };
   const token = await sha256(user.salt + user.hash + Date.now());
   setSession(user.nick, token);
-  return { ok: true, nick: user.nick, best: user.best || 0 };
+  return { ok: true, nick: user.nick, best: user.best || 0, coins: user.coins || 0, inv: user.inv || [], role: user.role || 'user' };
 }
 
 export function logoutAccount() {
   localStorage.removeItem(SESSION_KEY);
 }
 
-export async function submitOnlineScore(score) {
+export async function fetchStoreForShop() { return await fetchStore(); }
+export async function putStoreForShop(s) { await putStore(s); }
   if (score <= 0) return;
   const local = JSON.parse(localStorage.getItem('piggy_board') || '[]');
   local.push({ nick: cfg.nick, score });
   localStorage.setItem('piggy_board', JSON.stringify(local));
 
   try {
-    const res = await fetch(API_URL + '/latest', {
+    const res = await fetchWithTimeout(API_URL + '/latest', {
       headers: { 'X-Master-Key': API_KEY }
     });
     let board = [];
@@ -161,7 +171,7 @@ export async function submitOnlineScore(score) {
       if (u && score > (u.best || 0)) u.best = score;
     }
 
-    await fetch(API_URL, {
+    await fetchWithTimeout(API_URL, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -175,7 +185,7 @@ export async function submitOnlineScore(score) {
 export async function getLeaderboard() {
   let merged = [...JSON.parse(localStorage.getItem('piggy_board') || '[]')];
   try {
-    const res = await fetch(API_URL + '/latest', {
+    const res = await fetchWithTimeout(API_URL + '/latest', {
       headers: { 'X-Master-Key': API_KEY }
     });
     if (res.ok) {

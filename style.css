@@ -61,7 +61,17 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 .skin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .skin-item { background: rgba(255,255,255,0.07); border: 2px solid transparent; border-radius: 16px; padding: 12px; text-align: center; cursor: pointer; font-weight: 800; }
 .skin-item.active { border-color: #22c55e; background: rgba(34,197,94,0.18); }
-.skin-item .sk-ic { width: 26px; height: 26px; margin-bottom: 6px; stroke-width: 1.7; }
+.skin-item .shop-balance { text-align: center; font-size: 18px; font-weight: 900; margin-bottom: 10px; color: #fbbf24; }
+.shop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shop-item { background: rgba(255,255,255,0.06); padding: 10px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
+.shop-item b { font-size: 13px; }
+.shop-desc { font-size: 10px; color: #94a3b8; height: 32px; overflow: hidden; }
+.shop-btn { background: #334155; border: none; color: #fff; width: 100%; border-radius: 8px; font-weight: 800; cursor: pointer; padding: 6px; font-size: 11px; }
+.shop-btn.buy { background: #16a34a; }
+.shop-btn.equip { background: #8b5cf6; }
+.shop-btn:active { transform: scale(0.96); }
+.shop-owned-tag { font-size: 10px; color: #22c55e; font-weight: 800; padding: 6px; }
+.shop-item .sk-ic { width: 32px; height: 32px; }
 
 @keyframes floatLogo { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes pulseBtn { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.03); } }

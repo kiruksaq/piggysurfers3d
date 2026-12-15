@@ -227,6 +227,9 @@ const dustGeo = new THREE.SphereGeometry(0.12, 6, 6);
 const dustMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.7 });
 function spawnDust() {
   const m = new THREE.Mesh(dustGeo, dustMat.clone());
+  const tc = trailColorFor();
+  if (tc !== null && tc !== -1) m.material.color.setHex(tc);
+  else if (tc === -1) m.material.color.setHSL((Date.now() * 0.002) % 1, 1, 0.5);
   m.position.set(player.position.x + (Math.random() - 0.5) * 0.5, player.position.y + 0.15, player.position.z + 0.5);
   scene.add(m);
   dustList.push({ mesh: m, life: 0.35, vy: 1 + Math.random() });
@@ -368,6 +371,14 @@ function start() {
   boostBar.classList.remove('active');
   overlay.style.display = 'none';
   playing = true;
+  // Бонусы:
+  if (runShield) { invulnTimer = 999; runShield = false; }
+  else invulnTimer = 0;
+  if (runMagnet) { cheats.magnet = true; runMagnet = false; }
+  else cheats.magnet = false;
+  // Если куплен питбайк — чуть быстрее старт
+  if (ownedItems().includes('pitbike')) speed = 32;
+
   // Сброс дуэли
   duelOver = false;
   if (mpState.active) { setMyAlive(true, 0); mpState.rival.alive = true; }
@@ -407,6 +418,7 @@ function gameOver() {
   const final = Math.floor(score);
   if (final > best) { best = final; localStorage.setItem('piggy_hi', best); hiEl.textContent = best; }
   submitOnlineScore(final);
+  bankRunCoins(coins);
   titleEl.innerHTML = iconize('💥 ВРЕЗАЛСЯ!');
   subEl.innerHTML = `Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} ${icon('acorn')}</b>`;
   if (mpState.active && !mpState.rival.alive) {
@@ -474,6 +486,7 @@ function shatterPiggy() {
     const final = Math.floor(score);
     if (final > best) { best = final; localStorage.setItem('piggy_hi', best); hiEl.textContent = best; }
   submitOnlineScore(final);
+  bankRunCoins(coins);
     titleEl.innerHTML = iconize('💥 СДУЛО С САПСАНА!');
     subEl.innerHTML = `Свинка разлетелась на части!<br>Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} ${icon('acorn')}</b>`;
     if (mpState.active && !mpState.rival.alive) subEl.innerHTML += `<br>${icon('duel')} Соперник тоже упал — считаем итог...`;
@@ -680,15 +693,18 @@ document.getElementById('open-top').addEventListener('click', async () => {
 
 document.getElementById('open-skins').addEventListener('click', () => {
   setModalTitle('palette', 'Выбор образа');
+  const owned = ownedItems();
   modalBody.innerHTML = '<div class="skin-grid">' + SKINS.map(s => `
     <div class="skin-item ${cfg.skin === s.id ? 'active' : ''}" data-skin="${s.id}">
       <svg class="icon sk-ic"><use href="#i-${s.icon}"/></svg>
       <div>${s.name}</div>
+      ${owned.includes('skin_' + s.id) ? '' : '<div style="font-size:11px;color:#fbbf24;font-weight:800">В магазине</div>'}
     </div>
   `).join('') + '</div>';
   modalWrap.classList.remove('hidden');
   modalBody.querySelectorAll('.skin-item').forEach(el => {
     el.addEventListener('click', () => {
+      if (!ownedItems().includes('skin_' + el.dataset.skin)) return;
       cfg.skin = el.dataset.skin;
       saveCfg();
       applySkin(cfg.skin);
@@ -697,6 +713,134 @@ document.getElementById('open-skins').addEventListener('click', () => {
     });
   });
 });
+
+// ── Магазин за жёлуди ────────────────────────────────────────────────────────
+// Баланс и покупки хранятся в профиле аккаунта (JSONBin). Гостям магазин недоступен.
+const SHOP_ITEMS = [
+  { id: 'shield',    name: 'Щит',            cost: 1500, icon: 'shield', desc: 'Один удар не смертелен. Активируется перед забегом.', consumable: true },
+  { id: 'magnet',    name: 'Магнит',         cost: 2000, icon: 'magnet', desc: 'Жёлуди сами летят в рот весь забег. Активируется перед забегом.', consumable: true },
+  { id: 'pitbike',   name: 'Питбайк',        cost: 5000, icon: 'zap',    desc: 'Старт забега верхом на питбайке. Покупается навсегда.' },
+  { id: 'trail_blue',  name: 'След: Синий',   cost: 1000,  icon: 'water', desc: 'Синий дым из-под копыт.' },
+  { id: 'trail_green', name: 'След: Газон',   cost: 2500,  icon: 'water', desc: 'Зелёный след «газонокосилка».' },
+  { id: 'trail_fire',  name: 'След: Огонь',   cost: 5000,  icon: 'water', desc: 'Огненный след из ада.' },
+  { id: 'trail_rainbow', name: 'След: Радуга', cost: 10000, icon: 'water', desc: 'Хромированный перелив. Флекс.' }
+];
+const TRAIL_COLORS = { trail_blue: 0x38bdf8, trail_green: 0x4ade80, trail_fire: 0xf97316, trail_rainbow: -1 };
+
+function wallet() {
+  try { return JSON.parse(localStorage.getItem('piggy_wallet') || '{"coins":0,"inv":[],"trail":null}'); }
+  catch (e) { return { coins: 0, inv: [], trail: null }; }
+}
+function saveWallet(w) { localStorage.setItem('piggy_wallet', JSON.stringify(w)); }
+function ownedItems() { return wallet().inv; }
+
+// Синхронизация кошелька с сервером: читает users, правит своего юзера, пишет назад
+async function syncWallet(patchFn) {
+  const sess = currentAccount();
+  if (!sess) return wallet(); // гость — только локально
+  try {
+    const src = await import('./social.js');
+    const store = await src.fetchStoreForShop();
+    const user = store.users.find(u => u.nick.toLowerCase() === sess.nick.toLowerCase());
+    if (!user) return wallet();
+    const w = { coins: user.coins || 0, inv: user.inv || [], trail: user.trail || null };
+    const result = patchFn(w);
+    if (result === false) return w; // отказ (не хватило денег и т.п.)
+    user.coins = w.coins; user.inv = w.inv; user.trail = w.trail;
+    await src.putStoreForShop(store);
+    saveWallet(w);
+    updateCoinHud();
+    return w;
+  } catch (e) {
+    return wallet(); // сеть лежит — работаем с локальной копией
+  }
+}
+
+function updateCoinHud() {
+  const w = wallet();
+  coEl.textContent = coins; // счёт забега
+  const balEl = document.getElementById('coin-balance');
+  if (balEl) balEl.textContent = w.coins;
+}
+
+let runShield = false, runMagnet = false; // расходники на текущий забег
+
+document.getElementById('open-shop').addEventListener('click', () => {
+  setModalTitle('store', 'Магазин');
+  const sess = currentAccount();
+  if (!sess) {
+    modalBody.innerHTML = `<p style="text-align:center;color:#94a3b8;font-weight:700">Магазин только для залогиненных.<br>Гость — бегай и копи, но тратить нельзя!</p>`;
+    modalWrap.classList.remove('hidden');
+    return;
+  }
+  const renderShop = (w, notice) => {
+    modalBody.innerHTML = `
+      <div class="shop-balance">${icon('acorn')} <b>${w.coins}</b> желудей</div>
+      ${notice ? `<div class="acct-msg ${notice.ok ? 'ok' : 'err'}">${notice.text}</div>` : ''}
+      <div class="shop-grid">
+        ${SHOP_ITEMS.map(it => {
+          const owned = w.inv.includes(it.id);
+          return `<div class="shop-item ${owned ? 'owned' : ''}">
+            <svg class="icon sk-ic"><use href="#i-${it.icon}"/></svg>
+            <b>${it.name}</b>
+            <div class="shop-desc">${it.desc}</div>
+            ${owned
+              ? (TRAIL_COLORS[it.id] !== undefined
+                  ? `<button class="shop-btn equip" data-equip="${it.id}">${w.trail === it.id ? 'НАДЕТО' : 'НАДЕТЬ'}</button>`
+                  : (it.consumable ? `<button class="shop-btn equip" data-use="${it.id}">ВЗЯТЬ В ЗАБЕГ</button>` : '<div class="shop-owned-tag">КУПЛЕНО</div>'))
+              : `<button class="shop-btn buy" data-buy="${it.id}">${it.cost} ${icon('acorn')}</button>`}
+          </div>`;
+        }).join('')}
+      </div>
+      <div style="margin-top:10px;font-size:11px;color:#64748b">Жёлуди копятся за забеги и достопримечательности. Гость не может покупать.</div>
+    `;
+    modalBody.querySelectorAll('[data-buy]').forEach(btn => btn.addEventListener('click', async () => {
+      const item = SHOP_ITEMS.find(x => x.id === btn.dataset.buy);
+      btn.disabled = true; btn.textContent = '...';
+      const after = await syncWallet(w => {
+        if (w.coins < item.cost) return false;
+        w.coins -= item.cost;
+        w.inv.push(item.id);
+        return w;
+      });
+      if (after.coins === undefined || !after.inv?.includes(item.id)) {
+        renderShop(after, { ok: false, text: 'Не хватает жёлудей!' });
+      } else {
+        renderShop(after, { ok: true, text: `Куплено: ${item.name}!` });
+      }
+    }));
+    modalBody.querySelectorAll('[data-equip]').forEach(btn => btn.addEventListener('click', async () => {
+      const after = await syncWallet(w => { w.trail = w.trail === btn.dataset.equip ? null : btn.dataset.equip; return w; });
+      renderShop(after);
+    }));
+    modalBody.querySelectorAll('[data-use]').forEach(btn => btn.addEventListener('click', async () => {
+      // расходник: списываем 1 шт из inv при старте забега — помечаем
+      runShield = btn.dataset.use === 'shield';
+      runMagnet = btn.dataset.use === 'magnet';
+      renderShop(wallet(), { ok: true, text: (runShield ? 'Щит' : 'Магнит') + ' будет активен в следующем забеге!' });
+    }));
+  };
+  renderShop(wallet());
+  modalWrap.classList.remove('hidden');
+});
+
+// Применение следов к частицам пыли
+function trailColorFor() {
+  const t = wallet().trail;
+  return t && TRAIL_COLORS[t] !== undefined ? TRAIL_COLORS[t] : null;
+}
+
+// Заработанные за забег жёлуди → баланс (после смерти)
+async function bankRunCoins(earned) {
+  if (earned <= 0) return;
+  await syncWallet(w => { w.coins += earned; return w; });
+}
+
+// HUD баланса рядом со счётчиком жёлудей забега
+const balBadge = document.createElement('div');
+balBadge.className = 'badge';
+balBadge.innerHTML = `${icon('store')} <span id="coin-balance">${wallet().coins}</span>`;
+document.querySelector('.hud-left').appendChild(balBadge);
 
 document.getElementById('open-cfg').addEventListener('click', () => {
   setModalTitle('gear', 'Настройки');
@@ -1270,8 +1414,16 @@ DEV_CHEATS.forEach(c => {
   devToggles.appendChild(row);
 });
 
+// Вспомогательная проверка админа
+const isAdmin = () => {
+  const acc = currentAccount();
+  return acc && (acc.nick.toLowerCase() === 'kiruksaq');
+};
+
+// ... внутри dev-панели ...
 let devOpen = false;
 function toggleDevPanel(force) {
+  if (!isAdmin()) { console.log('Не админ!'); return; }
   devOpen = force !== undefined ? force : !devOpen;
   devWrap.style.opacity = devOpen ? '1' : '0';
   devWrap.style.transform = `translate(-50%,-50%) scale(${devOpen ? 1 : 0.85})`;
@@ -1306,5 +1458,55 @@ document.querySelector('.badge .ic-score')?.closest('.badge')?.addEventListener(
   devTaps++; devTapT = now;
   if (devTaps >= 3) { devTaps = 0; toggleDevPanel(); }
 });
+
+function showAuthModal(onSuccess) {
+  setModalTitle('user', 'Вход в Piggy Surfers');
+  modalBody.innerHTML = `
+    <div class="acct-box">
+      <div class="acct-title"><span>${icon('user')} Авторизация</span></div>
+      <p style="font-size:12px;color:#94a3b8;margin-bottom:10px;font-weight:700">Войди, чтобы сохранять рекорды и покупать предметы в магазине.</p>
+      <div class="acct-field">
+        <input id="auth-nick" class="acct-in" placeholder="Никнейм" maxlength="16">
+        <input id="auth-pass" class="acct-in" type="password" placeholder="Пароль">
+      </div>
+      <div class="acct-btns">
+        <button class="acct-btn primary" id="auth-reg">${icon('plus')} Регистрация</button>
+        <button class="acct-btn ghost" id="auth-login">Вход</button>
+      </div>
+      <button class="acct-btn" style="background:#475569;margin-top:8px" id="auth-guest">Играть как Гость</button>
+      <div class="acct-msg" id="auth-msg"></div>
+    </div>
+  `;
+  modalWrap.classList.remove('hidden');
+  document.getElementById('auth-guest').onclick = () => { modalWrap.classList.add('hidden'); if(onSuccess) onSuccess(); };
+
+  const msg = document.getElementById('auth-msg');
+  const setMsg = (t, ok) => { msg.textContent = t; msg.className = 'acct-msg ' + (ok ? 'ok' : 'err'); };
+  const doAuth = async (mode) => {
+    const nick = document.getElementById('auth-nick').value.trim();
+    const pass = document.getElementById('auth-pass').value;
+    if (!nick || !pass) { setMsg('Введи ник и пароль', false); return; }
+    setMsg('Подключение...', true);
+    try {
+      const r = mode === 'reg' ? await registerAccount(nick, pass) : await loginAccount(nick, pass);
+      if (r.ok) {
+        cfg.nick = r.nick; saveCfg();
+        setMsg(mode === 'reg' ? 'Аккаунт создан!' : 'С возвращением!', true);
+        setTimeout(() => { modalWrap.classList.add('hidden'); if(onSuccess) onSuccess(); }, 600);
+      } else {
+        setMsg(r.error || 'Ошибка', false);
+      }
+    } catch(e) {
+      setMsg('Сервер не отвечает', false);
+    }
+  };
+  document.getElementById('auth-reg').onclick = () => doAuth('reg');
+  document.getElementById('auth-login').onclick = () => doAuth('login');
+}
+
+// Показываем окно входа при загрузке, если нет сессии
+if (!currentAccount()) {
+  setTimeout(() => showAuthModal(), 500);
+}
 
 animate();
