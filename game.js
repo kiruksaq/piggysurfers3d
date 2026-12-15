@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { createPiggy, createSapsan, createRamp, createBarrier, createAcorn, createTree, createSwineherd, createOdintsovoSchool, createBanyaWithBratan, createTourist, createPortalZone, createCutsceneStage, createShawarma, createPyaterochka, createGarages, createStation, createRadioTower, createKhrushchyovka, createCarWash, createVillageClub } from './models.js';
 import { sfx } from './audio.js';
 import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard } from './social.js';
-import { mpState, hostRoom, joinRoom, sendSync } from './multiplayer.js';
+import { mpState, hostRoom, joinRoom, sendSync, setIdentity } from './multiplayer.js';
 import { setupAAAGraphics } from './aaa_gfx.js';
 
 const LANE_W = 3.2;
@@ -498,14 +498,28 @@ const SKINS = [
   { id: 'cyber', name: '⚡ Кибер-Свин', color: 0xec4899, pig: 0xf472b6 }
 ];
 
-function applySkin(id) {
+// GLB-модель свинки: красим через именованные узлы, а не children[N]
+// (пока модель грузится, узлов ещё нет — поэтому красим и сразу, и после загрузки)
+function paintPiggy(pig, id) {
   const s = SKINS.find(x => x.id === id) || SKINS[0];
   const isGoldBody = (id === 'black' || id === 'gold');
-  player.children[0].material.color.setHex(s.pig);
-  player.children[0].material.metalness = isGoldBody ? 0.75 : 0.0;
-  player.children[0].material.roughness = isGoldBody ? 0.25 : 0.45;
-  player.children[1].material.color.setHex(s.color);
-  player.children[2].material.color.setHex(s.color);
+  const body = pig.getObjectByName('body');
+  const hoodie = pig.getObjectByName('hoodie');
+  const stripe = pig.getObjectByName('stripe');
+  if (!body || !body.material) return; // модель ещё не загрузилась
+  body.material.color.setHex(s.pig);
+  body.material.metalness = isGoldBody ? 0.75 : 0.0;
+  body.material.roughness = isGoldBody ? 0.25 : 0.45;
+  if (hoodie && hoodie.material) hoodie.material.color.setHex(s.color);
+  if (stripe && stripe.material) stripe.material.color.setHex(s.color);
+}
+function applySkin(id) {
+  paintPiggy(player, id);
+  // Перекрасим и после того, как GLB догрузится (createPiggy красит асинхронно)
+  const waitPaint = setInterval(() => {
+    if (player.getObjectByName('body')) { paintPiggy(player, id); clearInterval(waitPaint); }
+  }, 500);
+  setTimeout(() => clearInterval(waitPaint), 15000);
 }
 applySkin(cfg.skin);
 
@@ -579,12 +593,7 @@ rivalPig.add(rivalTagSprite);
 let lastTagNick = '';
 function updateRivalAppearance() {
   const r = mpState.rival;
-  const s = SKINS.find(x => x.id === r.skin) || SKINS[3];
-  const isGold = (r.skin === 'black' || r.skin === 'gold');
-  rivalPig.children[0].material.color.setHex(s.pig);
-  rivalPig.children[0].material.metalness = isGold ? 0.75 : 0.0;
-  rivalPig.children[1].material.color.setHex(s.color);
-  rivalPig.children[2].material.color.setHex(s.color);
+  paintPiggy(rivalPig, r.skin);
 
   if (r.nick !== lastTagNick) {
     lastTagNick = r.nick;
@@ -605,15 +614,19 @@ const rivalScoreEl = document.getElementById('rival-score');
 
 window.startMultiplayerRun = () => {
   modalWrap.classList.add('hidden');
+  if (playing) return; // уже бежим — не перезапускаем из-за позднего пакета
   startBtn.click();
 };
+// multiplayer.js спрашивает: не идёт ли уже забег, чтобы не рестартить
+mpState._isPlaying = () => playing;
 
 document.getElementById('open-mp').addEventListener('click', () => {
+  setIdentity(cfg.nick, cfg.skin);
   modalTitle.textContent = '⚔️ Дуэль онлайн (1 на 1)';
   modalBody.innerHTML = `
-    <p style="font-size:13px;color:#cbd5e1;margin-top:0">Создай комнату и скинь 6-значный код другу — побежите параллельно по одной трассе!</p>
+    <p style="font-size:13px;color:#cbd5e1;margin-top:0">Создай комнату и скинь код другу (<b>${cfg.nick}</b>) — побежите параллельно по одной трассе!</p>
     <button id="mp-host-btn" style="width:100%;padding:12px;border-radius:12px;border:none;background:#22c55e;color:#fff;font-weight:900;font-size:15px;cursor:pointer;margin-bottom:12px">📡 Создать комнату</button>
-    <div id="mp-status" style="text-align:center;font-weight:800;color:#fde047;margin-bottom:12px"></div>
+    <div id="mp-status" style="text-align:center;font-weight:800;color:#fde047;margin-bottom:12px;min-height:20px"></div>
     <div style="display:flex;gap:8px">
       <input id="mp-code-in" class="cfg-input" style="flex:1;text-transform:uppercase" placeholder="Код (напр. PIG-482)" maxlength="8">
       <button id="mp-join-btn" style="padding:10px 16px;border-radius:12px;border:none;background:#8b5cf6;color:#fff;font-weight:900;cursor:pointer">Войти</button>
@@ -627,7 +640,8 @@ document.getElementById('open-mp').addEventListener('click', () => {
     hostRoom(
       code => { stEl.innerHTML = `Код комнаты: <span style="font-size:20px;background:#0f172a;padding:4px 10px;border-radius:8px;user-select:text">${code}</span><br><span style="font-size:12px;color:#94a3b8">Ждём подключения друга...</span>`; },
       () => { window.startMultiplayerRun(); },
-      () => { rivalHud.classList.remove('active'); rivalPig.visible = false; }
+      () => { rivalHud.classList.remove('active'); rivalPig.visible = false; },
+      err => { stEl.textContent = 'Ошибка: ' + err; }
     );
   });
 
