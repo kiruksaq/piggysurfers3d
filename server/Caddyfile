@@ -1,0 +1,8 @@
+# Caddy: TLS + WebSocket-прокси на WebSocket-листенер Mosquitto (9000).
+# Домен подставляется из переменной DOMAIN (см. docker-compose.yml / .env).
+
+{$DOMAIN} {
+	# MQTT over WebSocket — путь /mqtt (как ждёт mqtt.js на клиенте).
+	# Caddy v2 сам пробрасывает Upgrade: websocket на бэкенд.
+	reverse_proxy /mqtt mosquitto:9000
+}

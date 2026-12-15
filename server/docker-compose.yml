@@ -1,0 +1,43 @@
+# Piggy Surfers — MQTT-релей для дуэли + TLS-терминатор.
+#
+# Запуск на VPS:
+#   1. cp .env.example .env  и пропиши IP сервера в SERVER_IP
+#   2. docker compose up -d
+#   3. В игре: «Дуэль онлайн» → «Свой сервер» → wss://<SERVER_IP>.sslip.io/mqtt → ✔
+#
+# Как это работает: Caddy слушает 443, выдаёт себе Let's Encrypt сертификат
+# для домена <IP>.sslip.io (sslip.io — бесплатный wildcard-DNS, который
+# резолвит этот домен в IP из имени). Внутри Caddy проксирует WebSocket
+# на Mosquitto (порт 1883). Клиенты из браузера ходят на wss://...:443/mqtt.
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    # 1883/9000 наружу не публикуем — только Caddy внутри сети имеет доступ
+    expose:
+      - "1883"
+      - "9000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    ports:
+      - "443:443"
+      - "80:80"   # ACME HTTP-01 челлендж
+    environment:
+      - DOMAIN=${SERVER_IP}.sslip.io
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  mosquitto-data:
+  caddy-data:
+  caddy-config:

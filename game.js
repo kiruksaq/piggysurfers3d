@@ -736,17 +736,30 @@ document.getElementById('open-mp').addEventListener('click', () => {
   setIdentity(cfg.nick, cfg.skin);
   modalTitle.textContent = '⚔️ Дуэль онлайн (1 на 1)';
   modalBody.innerHTML = `
-    <p style="font-size:13px;color:#cbd5e1;margin-top:0">Создай комнату и скинь код другу (<b>${cfg.nick}</b>) — побежите параллельно по одной трассе!</p>
+    <p style="font-size:13px;color:#cbd5e1;margin-top:0">Создай комнату и скинь код другу (<b>${cfg.nick}</b>) — побежите параллельно на двух трассах!</p>
     <button id="mp-host-btn" style="width:100%;padding:12px;border-radius:12px;border:none;background:#22c55e;color:#fff;font-weight:900;font-size:15px;cursor:pointer;margin-bottom:12px">📡 Создать комнату</button>
     <div id="mp-status" style="text-align:center;font-weight:800;color:#fde047;margin-bottom:12px;min-height:20px"></div>
     <div style="display:flex;gap:8px">
       <input id="mp-code-in" class="cfg-input" style="flex:1;text-transform:uppercase" placeholder="Код (напр. PIG-482)" maxlength="8">
       <button id="mp-join-btn" style="padding:10px 16px;border-radius:12px;border:none;background:#8b5cf6;color:#fff;font-weight:900;cursor:pointer">Войти</button>
     </div>
+    <details style="margin-top:10px;font-size:12px;color:#94a3b8">
+      <summary style="cursor:pointer;font-weight:800">🛠 Свой сервер (опционально)</summary>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="mp-server-in" class="cfg-input" style="flex:1" placeholder="wss://адрес:порт/mqtt" value="${(localStorage.getItem('piggy_mqtt_url')||'')}">
+        <button id="mp-server-btn" style="padding:10px 14px;border-radius:12px;border:none;background:#334155;color:#fff;font-weight:900;cursor:pointer">✔</button>
+      </div>
+      <div style="margin-top:6px">Плавная синхронизация через свой MQTT (Mosquitto+Caddy на VPS). Пусто = публичный брокер.</div>
+    </details>
   `;
   modalWrap.classList.remove('hidden');
 
   const stEl = document.getElementById('mp-status');
+  document.getElementById('mp-server-btn').addEventListener('click', () => {
+    const v = document.getElementById('mp-server-in').value.trim();
+    if (v) localStorage.setItem('piggy_mqtt_url', v); else localStorage.removeItem('piggy_mqtt_url');
+    stEl.textContent = v ? 'Сервер сохранён: ' + v + ' (перезапусти комнату)' : 'Возврат к публичному серверу';
+  });
   document.getElementById('mp-host-btn').addEventListener('click', () => {
     stEl.textContent = 'Создание комнаты...';
     hostRoom(
@@ -999,7 +1012,9 @@ function animate() {
       if (mpSyncTimer <= 0) {
         setMyState({ x: player.position.x, y: player.position.y, scaleY: player.scale.y }, Math.floor(score));
         sendSync({});
-        mpSyncTimer = 1.5; // публичный брокер надёжен при ~0.5 msg/s; чаще — теряет
+        // Свой сервер держит частый поток (плавно, 20/сек). Публичный брокер надёжен
+        // только при ~0.5 msg/s — чаще теряет пакеты.
+        mpSyncTimer = mpState.fastSync ? 0.05 : 1.5;
       }
 
       if (mpState.rival.alive) {

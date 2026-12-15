@@ -19,7 +19,18 @@
 //   <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 // ─────────────────────────────────────────────────────────────────────────────
 
-const BROKERS = [
+// Свой релей в приоритете (если задан), публичные брокеры — фолбэк.
+// URL задаётся через localStorage: localStorage.setItem('piggy_mqtt_url','wss://my.server:443/mqtt')
+function ownBrokerUrl() {
+  try { return localStorage.getItem('piggy_mqtt_url') || ''; } catch (e) { return ''; }
+}
+
+function brokerList() {
+  const own = ownBrokerUrl();
+  return own ? [own, ...FALLBACK_BROKERS] : FALLBACK_BROKERS;
+}
+
+const FALLBACK_BROKERS = [
   'wss://broker.emqx.io:8084/mqtt',
   'wss://broker.hivemq.com:8884/mqtt'
 ];
@@ -43,6 +54,7 @@ export const mpState = {
   myScore: 0,
   myPos: { x: 0, y: 0.3, scaleY: 1 },
   rivalDeadNotified: false,
+  fastSync: false,        // true, если подключились к своему серверу (можно частый синк)
   _onConnected: null,
   _onDisconnect: null,
   _onError: null,
@@ -129,13 +141,16 @@ function connectPair(onReady, onFail) {
   if (!lib) { onFail('Библиотека MQTT не загрузилась (проверь интернет)'); return; }
 
   let brokerIdx = 0;
+  const BROKERS = brokerList();
   const attempt = () => {
     if (brokerIdx >= BROKERS.length) { onFail('Не удалось связаться с сервером дуэли'); return; }
     const url = BROKERS[brokerIdx++];
+    const isOwn = url === ownBrokerUrl();
     openClient(url, 'sub', subClient => {
       if (!subClient) { attempt(); return; }
       openClient(url, 'pub', pubClient => {
         if (!pubClient) { try { subClient.end(true); } catch (e) {} attempt(); return; }
+        mpState.fastSync = isOwn;
         onReady(subClient, pubClient);
       });
     });
