@@ -28,6 +28,9 @@ hiEl.textContent = best;
 
 const vib = (ms) => { if (cfg.vibro && navigator.vibrate) navigator.vibrate(ms); };
 
+// ── Читы (управляются из скрытой консоли разраба) ──
+const cheats = { god: false, moon: false, nowind: false, magnet: false, speedMul: 1 };
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x7dd3fc);
 scene.fog = new THREE.FogExp2(0x7dd3fc, 0.01);
@@ -146,7 +149,7 @@ function showSubtitle(text, withRadio = false) {
     document.body.appendChild(subBox);
   }
   subBox.style.cssText = 'position:fixed;bottom:32px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.95);border:3px solid #facc15;color:#fff;padding:12px 24px;border-radius:16px;font:900 18px/1.3 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,0.7);z-index:99999;white-space:nowrap;pointer-events:none;display:block;opacity:1;';
-  subBox.textContent = text;
+  subBox.innerHTML = iconize(text);
   subHideT = 3.2;
   if (withRadio) sfx.radioCall(); speakPhrase(text);
 }
@@ -384,13 +387,13 @@ function checkDuelResult() {
   setTimeout(() => {
     overlay.style.display = 'flex';
     if (myScore > rivalScore) {
-      titleEl.textContent = '🏆 ПОБЕДА!';
+      titleEl.innerHTML = iconize('🏆 ПОБЕДА!');
       subEl.innerHTML = `Ты обошёл <b>${mpState.rival.nick}</b>: <b>${myScore}</b> против <b>${rivalScore}</b>`;
     } else if (myScore < rivalScore) {
-      titleEl.textContent = '💀 ПОРАЖЕНИЕ';
+      titleEl.innerHTML = iconize('💀 ПОРАЖЕНИЕ');
       subEl.innerHTML = `<b>${mpState.rival.nick}</b> добежал дальше: <b>${rivalScore}</b> против твоих <b>${myScore}</b>`;
     } else {
-      titleEl.textContent = '🤝 НИЧЬЯ!';
+      titleEl.innerHTML = iconize('🤝 НИЧЬЯ!');
       subEl.innerHTML = `Оба упали на <b>${myScore}</b> — синхрон как на учениях!`;
     }
     sfx.coin();
@@ -404,23 +407,36 @@ function gameOver() {
   const final = Math.floor(score);
   if (final > best) { best = final; localStorage.setItem('piggy_hi', best); hiEl.textContent = best; }
   submitOnlineScore(final);
-  titleEl.textContent = '💥 ВРЕЗАЛСЯ!';
-  subEl.innerHTML = `Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} 🌰</b>`;
+  titleEl.innerHTML = iconize('💥 ВРЕЗАЛСЯ!');
+  subEl.innerHTML = `Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} ${icon('acorn')}</b>`;
   if (mpState.active && !mpState.rival.alive) {
-    subEl.innerHTML += `<br>⚔️ Соперник тоже упал — считаем итог...`;
+    subEl.innerHTML += `<br>${icon('duel')} Соперник тоже упал — считаем итог...`;
   } else if (mpState.active) {
-    subEl.innerHTML += `<br>⚔️ Соперник ещё бежит!`;
+    subEl.innerHTML += `<br>${icon('duel')} Соперник ещё бежит!`;
   }
   startBtn.textContent = 'ИГРАТЬ СНОВА';
   overlay.style.display = 'flex';
   checkDuelResult();
 }
 
+const boostText = document.getElementById('boost-text');
+const setBoostText = (txt, icon) => {
+  if (boostText) boostText.textContent = txt;
+  const use = boostBar.querySelector('use');
+  if (use && icon) use.setAttribute('href', icon);
+};
+
 const sndBtn = document.getElementById('snd-btn');
+const setSndIcon = (on) => {
+  if (!sndBtn) return;
+  const use = sndBtn.querySelector('use');
+  if (use) use.setAttribute('href', on ? '#i-volume' : '#i-mute');
+  else sndBtn.textContent = on ? '🔊' : '🔇';
+};
 if (sndBtn) {
   sndBtn.addEventListener('click', () => {
     sfx.muted = !sfx.muted;
-    sndBtn.textContent = sfx.muted ? '🔇' : '🔊';
+    setSndIcon(!sfx.muted);
   });
 }
 
@@ -458,9 +474,9 @@ function shatterPiggy() {
     const final = Math.floor(score);
     if (final > best) { best = final; localStorage.setItem('piggy_hi', best); hiEl.textContent = best; }
   submitOnlineScore(final);
-    titleEl.textContent = '💥 СДУЛО С САПСАНА!';
-    subEl.innerHTML = `Свинка разлетелась на части!<br>Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} 🌰</b>`;
-    if (mpState.active && !mpState.rival.alive) subEl.innerHTML += `<br>⚔️ Соперник тоже упал — считаем итог...`;
+    titleEl.innerHTML = iconize('💥 СДУЛО С САПСАНА!');
+    subEl.innerHTML = `Свинка разлетелась на части!<br>Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} ${icon('acorn')}</b>`;
+    if (mpState.active && !mpState.rival.alive) subEl.innerHTML += `<br>${icon('duel')} Соперник тоже упал — считаем итог...`;
     startBtn.textContent = 'СОБРАТЬСЯ И ИГРАТЬ';
     overlay.style.display = 'flex';
     checkDuelResult();
@@ -470,16 +486,15 @@ function shatterPiggy() {
 startBtn.addEventListener('click', () => {
   debris.forEach(d => scene.remove(d.mesh)); debris.length = 0;
   shattered = false; player.visible = true; windGust = 0; windTimer = 0; windCooldown = 0.45;
-  boostBar.style.background = ''; boostBar.textContent = '🚄 ЗАЦЕП НА САПСАНЕ • x2 ОЧКИ';
+  boostBar.style.background = ''; setBoostText('ЗАЦЕП НА САПСАНЕ • x2 ОЧКИ', '#i-train');
   start(); chaseTimer = 5.5;
   swineherd.position.set(player.position.x, 0.3, 3.2);
   sfx.whistle();
 });
-
 const clearWind = () => {
   if (windGust !== 0) {
     windGust = 0; windCooldown = 2.0;
-    boostBar.style.background = ''; boostBar.textContent = '🚄 УДЕРЖАЛСЯ! • x2 ОЧКИ';
+    boostBar.style.background = ''; setBoostText('УДЕРЖАЛСЯ! • x2 ОЧКИ', '#i-train');
   }
 };
 addEventListener('keydown', clearWind);
@@ -600,13 +615,39 @@ function exitCutscene() {
 const modalWrap = document.getElementById('modal-wrap');
 const modalTitle = document.getElementById('modal-title');
 const modalBody = document.getElementById('modal-body');
+
+// Иконка SVG для динамических строк (заголовки модалок, подписи)
+// icon('trophy', 'Таблица лидеров') → '<svg …><use href="#i-trophy"/></svg> Таблица лидеров'
+function icon(name, cls = '') {
+  return `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+// Замена эмодзи в тексте на инлайн-SVG (для подзаголовков, событий, тостов)
+// Порядок важен: составные последовательности (с ️) идут раньше одиночных.
+const EMOJI_ICON = {
+  '⚔️': 'duel', '♨️': 'steam',
+  '🏆': 'trophy', '💀': 'skull', '💥': 'boom', '🤝': 'shield', '⌛': 'clock',
+  '🏫': 'school', '♨': 'steam', '📻': 'radio', '🥙': 'kebab', '⑤': 'store',
+  '🔧': 'wrench', '🚉': 'station', '📡': 'tower', '🏢': 'building', '💦': 'water',
+  '🪩': 'disco', '🚄': 'train', '🌰': 'acorn', '🏁': 'flag', '👤': 'user'
+};
+function iconize(text) {
+  if (!text) return text;
+  let out = String(text);
+  for (const [emo, name] of Object.entries(EMOJI_ICON)) {
+    if (out.includes(emo)) out = out.split(emo).join(icon(name));
+  }
+  return out;
+}
+const setModalTitle = (name, text) => {
+  modalTitle.innerHTML = icon(name) + ' ' + text;
+};
 document.getElementById('close-modal').addEventListener('click', () => modalWrap.classList.add('hidden'));
 
 const SKINS = [
-  { id: 'blue', name: '🐷 Классик', color: 0x2563eb, pig: 0xff9eb5 },
-  { id: 'black', name: '🕶️ Одинцово', color: 0x111827, pig: 0xfacc15 },
-  { id: 'gold', name: '👑 Золотой', color: 0xfacc15, pig: 0xfde047 },
-  { id: 'cyber', name: '⚡ Кибер-Свин', color: 0xec4899, pig: 0xf472b6 }
+  { id: 'blue', name: 'Классик', icon: 'piggy', color: 0x2563eb, pig: 0xff9eb5 },
+  { id: 'black', name: 'Одинцово', icon: 'glasses', color: 0x111827, pig: 0xfacc15 },
+  { id: 'gold', name: 'Золотой', icon: 'crown', color: 0xfacc15, pig: 0xfde047 },
+  { id: 'cyber', name: 'Кибер-Свин', icon: 'chip', color: 0xec4899, pig: 0xf472b6 }
 ];
 
 function applySkin(id) {
@@ -621,28 +662,28 @@ function applySkin(id) {
 applySkin(cfg.skin);
 
 sfx.muted = !cfg.sound;
-if (sndBtn) sndBtn.textContent = cfg.sound ? '🔊' : '🔇';
+if (sndBtn) setSndIcon(cfg.sound);
 renderer.shadowMap.enabled = cfg.highGfx;
 
 document.getElementById('open-top').addEventListener('click', async () => {
-  modalTitle.textContent = '🏆 Таблица лидеров';
+  setModalTitle('trophy', 'Таблица лидеров');
   modalBody.innerHTML = '<p style="text-align:center;color:#94a3b8">Загрузка рекордов...</p>';
   modalWrap.classList.remove('hidden');
   const list = await getLeaderboard();
   modalBody.innerHTML = list.map((r, i) => `
     <div class="lb-row ${r.nick === cfg.nick ? 'me' : ''}">
       <span>${i + 1}. ${r.nick}</span>
-      <span>${r.score} 🏁</span>
+      <span>${r.score} ${icon('flag')}</span>
     </div>
   `).join('');
 });
 
 document.getElementById('open-skins').addEventListener('click', () => {
-  modalTitle.textContent = '🎨 Выбор образа';
+  setModalTitle('palette', 'Выбор образа');
   modalBody.innerHTML = '<div class="skin-grid">' + SKINS.map(s => `
     <div class="skin-item ${cfg.skin === s.id ? 'active' : ''}" data-skin="${s.id}">
-      <div style="font-size:24px;margin-bottom:4px">${s.name.split(' ')[0]}</div>
-      <div>${s.name.split(' ')[1]}</div>
+      <svg class="icon sk-ic"><use href="#i-${s.icon}"/></svg>
+      <div>${s.name}</div>
     </div>
   `).join('') + '</div>';
   modalWrap.classList.remove('hidden');
@@ -658,23 +699,23 @@ document.getElementById('open-skins').addEventListener('click', () => {
 });
 
 document.getElementById('open-cfg').addEventListener('click', () => {
-  modalTitle.textContent = '⚙️ Настройки';
+  setModalTitle('gear', 'Настройки');
   const acc = currentAccount();
   const acctBlock = acc ? `
     <div class="acct-box">
-      <div class="acct-title"><span>👤 Аккаунт</span><span class="acct-user">${acc.nick}</span></div>
+      <div class="acct-title"><span>${icon('user')} Аккаунт</span><span class="acct-user">${acc.nick}</span></div>
       <p style="margin:0 0 8px;font-size:13px;color:#94a3b8;font-weight:700">Ты вошёл. Счёт сохраняется в таблицу лидеров под этим ником.</p>
       <div class="acct-btns"><button class="acct-btn ghost" id="acct-logout">Выйти</button></div>
     </div>
   ` : `
     <div class="acct-box">
-      <div class="acct-title"><span>👤 Аккаунт</span></div>
+      <div class="acct-title"><span>${icon('user')} Аккаунт</span></div>
       <div class="acct-field">
         <input id="acct-nick" class="acct-in" placeholder="Ник (3-16)" maxlength="16">
         <input id="acct-pass" class="acct-in" type="password" placeholder="Пароль (от 4)">
       </div>
       <div class="acct-btns">
-        <button class="acct-btn primary" id="acct-reg">Регистрация</button>
+        <button class="acct-btn primary" id="acct-reg">${icon('plus')} Регистрация</button>
         <button class="acct-btn ghost" id="acct-login">Вход</button>
       </div>
       <div class="acct-msg" id="acct-msg"></div>
@@ -690,7 +731,7 @@ document.getElementById('open-cfg').addEventListener('click', () => {
   `;
   modalWrap.classList.remove('hidden');
   document.getElementById('cfg-nick').addEventListener('input', e => { cfg.nick = e.target.value.trim() || 'Свин'; saveCfg(); });
-  document.getElementById('cfg-snd').addEventListener('change', e => { cfg.sound = e.target.checked; sfx.muted = !cfg.sound; if (sndBtn) sndBtn.textContent = cfg.sound ? '🔊' : '🔇'; saveCfg(); });
+  document.getElementById('cfg-snd').addEventListener('change', e => { cfg.sound = e.target.checked; sfx.muted = !cfg.sound; setSndIcon(cfg.sound); saveCfg(); });
   document.getElementById('cfg-voc').addEventListener('change', e => { cfg.voice = e.target.checked; saveCfg(); });
   document.getElementById('cfg-vib').addEventListener('change', e => { cfg.vibro = e.target.checked; saveCfg(); });
   document.getElementById('cfg-gfx').addEventListener('change', e => { cfg.highGfx = e.target.checked; renderer.shadowMap.enabled = cfg.highGfx; saveCfg(); });
@@ -791,20 +832,20 @@ mpState._onRivalEvent = (type) => {
 
 document.getElementById('open-mp').addEventListener('click', () => {
   setIdentity(cfg.nick, cfg.skin);
-  modalTitle.textContent = '⚔️ Дуэль онлайн (1 на 1)';
+  setModalTitle('duel', 'Дуэль онлайн (1 на 1)');
   modalBody.innerHTML = `
     <p style="font-size:13px;color:#cbd5e1;margin-top:0">Создай комнату и скинь код другу (<b>${cfg.nick}</b>) — побежите параллельно на двух трассах!</p>
-    <button id="mp-host-btn" style="width:100%;padding:12px;border-radius:12px;border:none;background:#22c55e;color:#fff;font-weight:900;font-size:15px;cursor:pointer;margin-bottom:12px">📡 Создать комнату</button>
+    <button id="mp-host-btn" style="width:100%;padding:12px;border-radius:12px;border:none;background:#22c55e;color:#fff;font-weight:900;font-size:15px;cursor:pointer;margin-bottom:12px">${icon('server')} Создать комнату</button>
     <div id="mp-status" style="text-align:center;font-weight:800;color:#fde047;margin-bottom:12px;min-height:20px"></div>
     <div style="display:flex;gap:8px">
       <input id="mp-code-in" class="cfg-input" style="flex:1;text-transform:uppercase" placeholder="Код (напр. PIG-482)" maxlength="8">
       <button id="mp-join-btn" style="padding:10px 16px;border-radius:12px;border:none;background:#8b5cf6;color:#fff;font-weight:900;cursor:pointer">Войти</button>
     </div>
     <details style="margin-top:10px;font-size:12px;color:#94a3b8">
-      <summary style="cursor:pointer;font-weight:800">🛠 Свой сервер (опционально)</summary>
+      <summary style="cursor:pointer;font-weight:800">${icon('server')} Свой сервер (опционально)</summary>
       <div style="display:flex;gap:8px;margin-top:8px">
         <input id="mp-server-in" class="cfg-input" style="flex:1" placeholder="wss://адрес:порт/mqtt" value="${(localStorage.getItem('piggy_mqtt_url')||'')}">
-        <button id="mp-server-btn" style="padding:10px 14px;border-radius:12px;border:none;background:#334155;color:#fff;font-weight:900;cursor:pointer">✔</button>
+        <button id="mp-server-btn" style="padding:10px 14px;border-radius:12px;border:none;background:#334155;color:#fff;font-weight:900;cursor:pointer">${icon('check')}</button>
       </div>
       <div style="margin-top:6px">Плавная синхронизация через свой MQTT (Mosquitto+Caddy на VPS). Пусто = публичный брокер.</div>
     </details>
@@ -905,6 +946,7 @@ function animate() {
   if (playing) {
     demoTrain.visible = false;
     speed = Math.min(52, 25 + score * 0.015);
+    if (cheats.speedMul !== 1) speed = Math.max(12, Math.min(70, speed * cheats.speedMul));
     score += dt * speed * 0.5 * (onRoof ? 2 : 1);
     scEl.textContent = Math.floor(score);
 
@@ -1010,9 +1052,9 @@ function animate() {
           if (py < rampY + 0.5) { floor = rampY; py = Math.max(py, rampY); jumping = false; vy = 0; }
         } else if (o.type === 'sapsan') {
           if (py >= o.h - 0.5) { floor = o.h; roofNow = true; }
-          else { sfx.crash(); gameOver(); return; }
-        } else if (o.type === 'low' && py < o.h - 0.15) { sfx.crash(); gameOver(); return; }
-        else if (o.type === 'high' && !sliding && py < o.h) { sfx.crash(); gameOver(); return; }
+          else if (!cheats.god) { sfx.crash(); gameOver(); return; }
+        } else if (o.type === 'low' && py < o.h - 0.15 && !cheats.god) { sfx.crash(); gameOver(); return; }
+        else if (o.type === 'high' && !sliding && py < o.h && !cheats.god) { sfx.crash(); gameOver(); return; }
       }
       if (zB > 25) { scene.remove(o.mesh); obstacles.splice(i, 1); }
     }
@@ -1030,7 +1072,7 @@ function animate() {
       if (onRoof) {
         shake = 0.25; vib(35); sfx.sapsanHorn();
         windCooldown = 0.45; windGust = 0;
-        boostBar.style.background = ''; boostBar.textContent = '🚄 ЗАЦЕП НА САПСАНЕ • x2 ОЧКИ';
+        boostBar.style.background = ''; setBoostText('ЗАЦЕП НА САПСАНЕ • x2 ОЧКИ', '#i-train');
       } else { windGust = 0; }
     }
 
@@ -1038,21 +1080,22 @@ function animate() {
       if (windGust === 0) {
         windCooldown -= dt;
         if (windCooldown <= 0) {
-          if (Math.random() < 0.8) {
+          if (cheats.nowind) { windCooldown = 0.6; }
+          else if (Math.random() < 0.8) {
             windGust = Math.random() > 0.5 ? 1 : -1;
             windTimer = 1.15; shake = 0.35; vib([40, 30, 40]); sfx.windWarn();
             boostBar.style.background = 'linear-gradient(90deg, #d97706, #b45309)';
-            boostBar.textContent = windGust > 0 ? '⚠️ СНОСИТ ВПРАВО! СВАЙП!' : '⚠️ СНОСИТ ВЛЕВО! СВАЙП!';
+            setBoostText(windGust > 0 ? 'СНОСИТ ВПРАВО! СВАЙП!' : 'СНОСИТ ВЛЕВО! СВАЙП!', '#i-wind');
           } else { windCooldown = 0.6; }
         }
       } else {
         windTimer -= dt; shake = 0.15;
-        if (windTimer <= 0) { shatterPiggy(); return; }
+        if (windTimer <= 0) { if (!cheats.nowind) shatterPiggy(); windTimer = 99; return; }
       }
     }
 
     if (py > floor || vy > 0) {
-      py += vy * dt; vy -= 50 * dt;
+      py += vy * dt; vy -= (cheats.moon ? 16 : 50) * dt;
       if (py <= floor) {
         if (jumping && vy < -12) shake = 0.18;
         py = floor; vy = 0; jumping = false;
@@ -1113,8 +1156,15 @@ function animate() {
       const a = item.mesh || item;
       const bns = item.bonus || 0;
       a.position.z += (speed + bns) * dt; a.rotation.y += dt * 3.5;
+      // чит «магнит»: жёлуди сами летят к свинье
+      if (cheats.magnet) {
+        a.position.x += (player.position.x - a.position.x) * dt * 9;
+        a.position.y += (player.position.y + 0.8 - a.position.y) * dt * 9;
+        a.position.z += (player.position.z - a.position.z + 1.2) * dt * 4;
+      }
       const dx = player.position.x - a.position.x, dy = (player.position.y + 0.8) - a.position.y, dz = player.position.z - a.position.z;
-      if (dx * dx + dy * dy + dz * dz < 1.8) {
+      const r2 = cheats.magnet ? 9 : 1.8;
+      if (dx * dx + dy * dy + dz * dz < r2) {
         coins++; score += 25; coEl.textContent = coins; vib(15); sfx.coin();
         scene.remove(a); acorns.splice(i, 1); continue;
       }
@@ -1174,4 +1224,87 @@ function animate() {
 }
 
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); });
+
+// ── Скрытая консоль разработчика с читами ───────────────────────────────────
+// Открывается: Ctrl+Shift+7 (или Ctrl+Shift+Backquote) на клавиатуре,
+// либо 3 быстрых тапа по бейджу счёта на телефоне.
+const devWrap = document.createElement('div');
+devWrap.id = 'dev-panel';
+devWrap.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) scale(0.85);opacity:0;pointer-events:none;z-index:99998;background:rgba(8,12,20,0.96);border:2px solid #22c55e;border-radius:18px;padding:16px 18px;min-width:280px;max-width:92vw;color:#e2e8f0;font:700 13px/1.45 system-ui,sans-serif;box-shadow:0 24px 60px rgba(0,0,0,0.8);transition:all .18s ease;user-select:text;-webkit-user-select:text;touch-action:auto';
+devWrap.innerHTML = `
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <b style="color:#4ade80;font-size:14px">${icon('chip')} DEV CONSOLE</b>
+    <button id="dev-close" style="background:rgba(255,255,255,0.12);border:none;color:#fff;width:26px;height:26px;border-radius:8px;cursor:pointer">${icon('x')}</button>
+  </div>
+  <div id="dev-toggles" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px"></div>
+  <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+    <span>Скорость</span>
+    <input id="dev-speed" type="range" min="0.3" max="2.5" step="0.1" value="1" style="flex:1">
+    <b id="dev-speed-val" style="min-width:34px;text-align:right">x1</b>
+  </div>
+  <div style="display:flex;gap:8px">
+    <button id="dev-coin" style="flex:1;background:rgba(250,204,21,0.18);border:1px solid #facc15;color:#fde047;padding:8px;border-radius:10px;font-weight:800;cursor:pointer">+25 ${icon('acorn')}</button>
+    <button id="dev-score" style="flex:1;background:rgba(34,197,94,0.18);border:1px solid #22c55e;color:#86efac;padding:8px;border-radius:10px;font-weight:800;cursor:pointer">+500 очк.</button>
+  </div>
+  <div style="margin-top:10px;font-size:11px;color:#64748b">Читы не влияют на дуэль у соперника: он видит только твой счёт.</div>
+`;
+document.body.appendChild(devWrap);
+
+const DEV_CHEATS = [
+  { key: 'god', label: 'Неуязвимость', hint: 'препятствия не убивают' },
+  { key: 'moon', label: 'Лунная гравитация', hint: 'прыжок в 3 раза выше' },
+  { key: 'nowind', label: 'Нет ветра', hint: 'с Сапсана не сдувает' },
+  { key: 'magnet', label: 'Магнит жёлудей', hint: 'сами летят в рот' }
+];
+const devToggles = document.getElementById('dev-toggles');
+DEV_CHEATS.forEach(c => {
+  const row = document.createElement('label');
+  row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;background:rgba(255,255,255,0.05);border-radius:10px;padding:8px 10px;cursor:pointer';
+  row.innerHTML = `<span>${c.label} <span style="color:#64748b;font-weight:600;font-size:11px">— ${c.hint}</span></span>`;
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.dataset.cheat = c.key;
+  cb.style.cssText = 'width:18px;height:18px;accent-color:#22c55e;flex-shrink:0';
+  cb.addEventListener('change', () => { cheats[c.key] = cb.checked; });
+  row.appendChild(cb);
+  devToggles.appendChild(row);
+});
+
+let devOpen = false;
+function toggleDevPanel(force) {
+  devOpen = force !== undefined ? force : !devOpen;
+  devWrap.style.opacity = devOpen ? '1' : '0';
+  devWrap.style.transform = `translate(-50%,-50%) scale(${devOpen ? 1 : 0.85})`;
+  devWrap.style.pointerEvents = devOpen ? 'auto' : 'none';
+}
+document.getElementById('dev-close').addEventListener('click', () => toggleDevPanel(false));
+
+document.getElementById('dev-speed').addEventListener('input', e => {
+  cheats.speedMul = parseFloat(e.target.value);
+  document.getElementById('dev-speed-val').textContent = 'x' + cheats.speedMul.toFixed(1);
+});
+document.getElementById('dev-coin').addEventListener('click', () => {
+  coins += 25; coEl.textContent = coins; sfx.coin();
+});
+document.getElementById('dev-score').addEventListener('click', () => {
+  score += 500; scEl.textContent = Math.floor(score);
+});
+
+// Комбо: Ctrl+Shift+7 или Ctrl+Shift+Backquote
+addEventListener('keydown', e => {
+  if (e.ctrlKey && e.shiftKey && (e.code === 'Digit7' || e.code === 'Backquote')) {
+    e.preventDefault();
+    toggleDevPanel();
+  }
+  if (e.code === 'Escape' && devOpen) toggleDevPanel(false);
+});
+// Мобильный вход: 3 тапа по бейджу счёта за 1.2 сек
+let devTapT = 0, devTaps = 0;
+document.querySelector('.badge .ic-score')?.closest('.badge')?.addEventListener('click', () => {
+  const now = Date.now();
+  if (now - devTapT > 1200) devTaps = 0;
+  devTaps++; devTapT = now;
+  if (devTaps >= 3) { devTaps = 0; toggleDevPanel(); }
+});
+
 animate();
