@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { createPiggy, createSapsan, createRamp, createBarrier, createAcorn, createTree, createSwineherd, createOdintsovoSchool, createBanyaWithBratan, createTourist, createPortalZone, createCutsceneStage, createShawarma, createPyaterochka, createGarages, createStation, createRadioTower, createKhrushchyovka, createCarWash, createVillageClub } from './models.js';
 import { sfx } from './audio.js';
 import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard } from './social.js';
-import { mpState, hostRoom, joinRoom, sendSync, setIdentity, getRoomSeed } from './multiplayer.js';
+import { mpState, hostRoom, joinRoom, sendSync, setIdentity, getRoomSeed, setMyAlive, setMyState } from './multiplayer.js';
 import { setupAAAGraphics } from './aaa_gfx.js';
 
 const LANE_W = 3.2;
@@ -71,6 +71,17 @@ ballast.position.set(0, 0.15, -110);
 ballast.receiveShadow = true;
 scene.add(ballast);
 
+// ── Вторая дорога для дуэли (слева, x = RIVAL_TRACK_X) ───────────────────────
+const RIVAL_TRACK_X = -13.5;
+const rivalTrack = new THREE.Group();
+rivalTrack.visible = false;
+scene.add(rivalTrack);
+
+const rivalBallast = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.3, 320), new THREE.MeshStandardMaterial({ color: 0x536071, roughness: 0.95 }));
+rivalBallast.position.set(RIVAL_TRACK_X, 0.15, -110);
+rivalBallast.receiveShadow = true;
+rivalTrack.add(rivalBallast);
+
 const railMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 });
 const railGeo = new THREE.BoxGeometry(0.14, 0.2, 320);
 LANES.forEach(lx => {
@@ -78,10 +89,15 @@ LANES.forEach(lx => {
     const r = new THREE.Mesh(railGeo, railMat);
     r.position.set(lx + ox, 0.4, -110);
     scene.add(r);
+    // рельсы второй дороги
+    const rr = new THREE.Mesh(railGeo, railMat);
+    rr.position.set(RIVAL_TRACK_X + lx + ox, 0.4, -110);
+    rivalTrack.add(rr);
   });
 });
 
 const sleepers = [];
+const rivalSleepers = [];
 const slGeo = new THREE.BoxGeometry(2.2, 0.12, 0.4);
 const slMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.9 });
 for (let z = 20; z > -200; z -= 2.5) {
@@ -94,6 +110,16 @@ for (let z = 20; z > -200; z -= 2.5) {
   g.position.z = z;
   scene.add(g);
   sleepers.push(g);
+  // шпалы второй дороги
+  const rg = new THREE.Group();
+  LANES.forEach(lx => {
+    const s = new THREE.Mesh(slGeo, slMat);
+    s.position.set(RIVAL_TRACK_X + lx, 0.32, 0);
+    rg.add(s);
+  });
+  rg.position.z = z;
+  rivalTrack.add(rg);
+  rivalSleepers.push(rg);
 }
 
 const trees = [];
@@ -204,6 +230,7 @@ function spawnDust() {
 }
 const obstacles = [];
 const acorns = [];
+const rivalObstacles = []; // копия препятствий на дороге соперника (только для вида)
 
 // ── Детерминированная генерация карты для дуэли ──────────────────────────────
 // В дуэли оба игрока должны бежать по ОДНОЙ трассе. Поэтому генерация волн
@@ -228,6 +255,8 @@ function rngFor(wave) {
 
 const WAVE_STEP = 60; // «глубина» между волнами (в единицах, ~75/скорость — прежний темп)
 
+// В дуэли мир дублируется: слева — моя дорога, справа от неё — дорога соперника.
+// Обе строятся из ОДНОГО потока PRNG, поэтому карта у игроков идентична.
 function spawnWave() {
   const z0 = -150;
   const rnd = rngFor(waveNo);
@@ -257,6 +286,14 @@ function spawnWave() {
       scene.add(ac);
       acorns.push({ mesh: ac, bonus: 15 });
     }
+
+    // Копия волны на дороге соперника (та же карта, вторая копия мира)
+    if (mpState.active) {
+      const tr2 = createSapsan(len);
+      tr2.position.set(RIVAL_TRACK_X + LANES[li], 0, z0 - len / 2);
+      rivalTrack.add(tr2);
+      rivalObstacles.push({ mesh: tr2, type: 'sapsan', lane: li, len, h: 3.3, bonus: 15 });
+    }
   }
 
   for (let li = 0; li < 3; li++) {
@@ -267,6 +304,12 @@ function spawnWave() {
       bar.position.set(LANES[li], 0.3, z0);
       scene.add(bar);
       obstacles.push({ mesh: bar, type: high ? 'high' : 'low', lane: li, len: 1.0, h: high ? 2.45 : 1.2, bonus: 0, z0 });
+      if (mpState.active) {
+        const bar2 = createBarrier(high);
+        bar2.position.set(RIVAL_TRACK_X + LANES[li], 0.3, z0);
+        rivalTrack.add(bar2);
+        rivalObstacles.push({ mesh: bar2, type: high ? 'high' : 'low', lane: li, len: 1.0, h: high ? 2.45 : 1.2, bonus: 0 });
+      }
     } else if (rnd() < 0.65) {
       for (let k = 0; k < 2; k++) {
         const ac = createAcorn();
@@ -308,6 +351,7 @@ document.getElementById('fs-btn').addEventListener('click', () => {
 
 function start() {
   obstacles.forEach(o => scene.remove(o.mesh)); obstacles.length = 0;
+  rivalObstacles.forEach(o => rivalTrack.remove(o.mesh)); rivalObstacles.length = 0;
   acorns.forEach(a => scene.remove(a.mesh || a)); acorns.length = 0;
   dustList.forEach(d => scene.remove(d.mesh)); dustList.length = 0;
   lane = 1; player.position.set(0, 0.3, 0);
@@ -321,11 +365,40 @@ function start() {
   boostBar.classList.remove('active');
   overlay.style.display = 'none';
   playing = true;
+  // Сброс дуэли
+  duelOver = false;
+  if (mpState.active) { setMyAlive(true, 0); mpState.rival.alive = true; }
   clock.getDelta();
 }
 
+// Финал дуэли: когда оба умерли — сравниваем счёт. Вызывается каждый кадр,
+// пока оба мертвы (устойчиво к порядку прихода пакетов о смерти).
+let duelOver = false;
+function checkDuelResult() {
+  if (duelOver || !mpState.active) return;
+  if (mpState.myAlive || mpState.rival.alive) return;
+  duelOver = true;
+  const myScore = Math.floor(score);
+  const rivalScore = Math.floor(mpState.rival.score || 0);
+  // Небольшая пауза, чтобы дать проиграться анимации смерти, затем итог
+  setTimeout(() => {
+    overlay.style.display = 'flex';
+    if (myScore > rivalScore) {
+      titleEl.textContent = '🏆 ПОБЕДА!';
+      subEl.innerHTML = `Ты обошёл <b>${mpState.rival.nick}</b>: <b>${myScore}</b> против <b>${rivalScore}</b>`;
+    } else if (myScore < rivalScore) {
+      titleEl.textContent = '💀 ПОРАЖЕНИЕ';
+      subEl.innerHTML = `<b>${mpState.rival.nick}</b> добежал дальше: <b>${rivalScore}</b> против твоих <b>${myScore}</b>`;
+    } else {
+      titleEl.textContent = '🤝 НИЧЬЯ!';
+      subEl.innerHTML = `Оба упали на <b>${myScore}</b> — синхрон как на учениях!`;
+    }
+    sfx.coin();
+  }, 1500);
+}
+
 function gameOver() {
-  sendSync({ alive: false, score: Math.floor(score) });
+  setMyAlive(false, Math.floor(score));
   playing = false; shake = 0.6; vib([80, 40, 120]);
   boostBar.classList.remove('active');
   const final = Math.floor(score);
@@ -333,8 +406,14 @@ function gameOver() {
   submitOnlineScore(final);
   titleEl.textContent = '💥 ВРЕЗАЛСЯ!';
   subEl.innerHTML = `Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} 🌰</b>`;
+  if (mpState.active && !mpState.rival.alive) {
+    subEl.innerHTML += `<br>⚔️ Соперник тоже упал — считаем итог...`;
+  } else if (mpState.active) {
+    subEl.innerHTML += `<br>⚔️ Соперник ещё бежит!`;
+  }
   startBtn.textContent = 'ИГРАТЬ СНОВА';
   overlay.style.display = 'flex';
+  checkDuelResult();
 }
 
 const sndBtn = document.getElementById('snd-btn');
@@ -354,7 +433,7 @@ let windGust = 0, windTimer = 0, windCooldown = 1.5, shattered = false;
 const debris = [];
 
 function shatterPiggy() {
-  sendSync({ alive: false, score: Math.floor(score) });
+  setMyAlive(false, Math.floor(score));
   shattered = true; playing = false; player.visible = false;
   shake = 0.85; vib([120, 40, 150]); sfx.shatter();
   boostBar.classList.remove('active');
@@ -381,8 +460,10 @@ function shatterPiggy() {
   submitOnlineScore(final);
     titleEl.textContent = '💥 СДУЛО С САПСАНА!';
     subEl.innerHTML = `Свинка разлетелась на части!<br>Счёт: <b>${final}</b> &nbsp;•&nbsp; Жёлуди: <b>${coins} 🌰</b>`;
+    if (mpState.active && !mpState.rival.alive) subEl.innerHTML += `<br>⚔️ Соперник тоже упал — считаем итог...`;
     startBtn.textContent = 'СОБРАТЬСЯ И ИГРАТЬ';
     overlay.style.display = 'flex';
+    checkDuelResult();
   }, 1150);
 }
 
@@ -640,6 +721,16 @@ window.startMultiplayerRun = () => {
 };
 // multiplayer.js спрашивает: не идёт ли уже забег, чтобы не рестартить
 mpState._isPlaying = () => playing;
+// События от соперника: смерть / дисконнект
+mpState._onRivalEvent = (type) => {
+  if (type === 'death') {
+    showSubtitle(`💥 ${mpState.rival.nick} врезался! (${Math.floor(mpState.rival.score || 0)})`, false);
+    sfx.crash();
+    checkDuelResult();
+  } else if (type === 'disconnect' && mpState.active) {
+    showSubtitle(`⌛ ${mpState.rival.nick} потерялся...`, false);
+  }
+};
 
 document.getElementById('open-mp').addEventListener('click', () => {
   setIdentity(cfg.nick, cfg.skin);
@@ -745,10 +836,18 @@ function animate() {
     score += dt * speed * 0.5 * (onRoof ? 2 : 1);
     scEl.textContent = Math.floor(score);
 
+    // Пока оба живы, синк идёт в блоке ниже; если я умер — результат дуэли проверяется тут
+  } else if (mpState.active) {
+    // Между смертью и оверлеем/финалом: ждём смерть соперника и считаем итог
+    checkDuelResult();
+  }
+
+  if (playing) {
     railTimer -= dt * speed;
     if (railTimer <= 0) { sfx.railClack(); railTimer = 18; }
 
     sleepers.forEach(s => { s.position.z += speed * dt; if (s.position.z > 20) s.position.z -= 220; });
+    if (mpState.active) rivalSleepers.forEach(s => { s.position.z += speed * dt; if (s.position.z > 20) s.position.z -= 220; });
     aaaCtrl.updateAAA(dt, speed, onRoof, player.position);
     trees.forEach(t => { t.position.z += speed * dt; if (t.position.z > 20) t.position.z -= 220; });
     scenicActive.forEach(sc => {
@@ -846,6 +945,13 @@ function animate() {
       if (zB > 25) { scene.remove(o.mesh); obstacles.splice(i, 1); }
     }
 
+    // Препятствия на дороге соперника двигаются вместе с миром (визуальная копия)
+    for (let i = rivalObstacles.length - 1; i >= 0; i--) {
+      const ro = rivalObstacles[i];
+      ro.mesh.position.z += (speed + ro.bonus) * dt;
+      if (ro.mesh.position.z - ro.len / 2 > 25) { rivalTrack.remove(ro.mesh); rivalObstacles.splice(i, 1); }
+    }
+
     if (roofNow !== onRoof) {
       onRoof = roofNow;
       boostBar.classList.toggle('active', onRoof);
@@ -884,20 +990,24 @@ function animate() {
 
     updatePigAnim(dt, speed, onRoof);
     if (mpState.active) {
+      rivalTrack.visible = true;
       rivalHud.classList.add('active');
       rivalNameEl.textContent = mpState.rival.nick;
       rivalScoreEl.textContent = Math.floor(mpState.rival.score || 0);
 
       mpSyncTimer -= dt;
       if (mpSyncTimer <= 0) {
-        sendSync({ x: player.position.x, y: player.position.y, scaleY: player.scale.y, score: Math.floor(score), alive: true });
-        mpSyncTimer = 0.05;
+        setMyState({ x: player.position.x, y: player.position.y, scaleY: player.scale.y }, Math.floor(score));
+        sendSync({});
+        mpSyncTimer = 1.5; // публичный брокер надёжен при ~0.5 msg/s; чаще — теряет
       }
 
       if (mpState.rival.alive) {
         rivalPig.visible = true;
         updateRivalAppearance();
-        rivalPig.position.x += (mpState.rival.x - rivalPig.position.x) * Math.min(1, dt * 15);
+        // Соперник бежит на СВОЕЙ дороге: его x (полоса −1/0/+1) переносится на вторую трассу
+        const rivalTargetX = RIVAL_TRACK_X + mpState.rival.x;
+        rivalPig.position.x += (rivalTargetX - rivalPig.position.x) * Math.min(1, dt * 15);
         rivalPig.position.y += (mpState.rival.y - rivalPig.position.y) * Math.min(1, dt * 15);
         rivalPig.position.z = -0.35;
         rivalPig.scale.y = mpState.rival.scaleY || 1;
@@ -912,6 +1022,7 @@ function animate() {
     } else {
       rivalHud.classList.remove('active');
       rivalPig.visible = false;
+      rivalTrack.visible = false;
     }
 
     if (chaseTimer > 0) {
@@ -936,15 +1047,20 @@ function animate() {
       if (a.position.z > 20) { scene.remove(a); acorns.splice(i, 1); }
     }
 
-    const targetFov = onRoof ? 72 : 60;
+    // В дуэли камера отъезжает и сдвигается влево, чтобы в кадре были обе дороги
+    const targetFov = mpState.active ? 78 : (onRoof ? 72 : 60);
     if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov += (targetFov - camera.fov) * dt * 5; camera.updateProjectionMatrix(); }
 
     const sx = shake > 0 ? (Math.random() - 0.5) * shake : 0, sy = shake > 0 ? (Math.random() - 0.5) * shake : 0;
     if (shake > 0) shake = Math.max(0, shake - dt * 2.2);
-    camera.position.y += (6.2 + (py - 0.3) * 0.78 - camera.position.y) * dt * 7 + sy;
-    camera.position.x += (player.position.x * 0.45 - camera.position.x) * dt * 7 + sx;
-    camera.position.z += (11 - camera.position.z) * dt * 7;
-    camera.lookAt(player.position.x * 0.25, 2 + (py - 0.3) * 0.5, -10);
+    const camShiftX = mpState.active ? RIVAL_TRACK_X * 0.42 : 0;
+    const camZ = mpState.active ? 20 : 11;
+    const camY = mpState.active ? 8.2 : 6.2;
+    const lookX = mpState.active ? RIVAL_TRACK_X * 0.5 : player.position.x * 0.25;
+    camera.position.y += (camY + (py - 0.3) * 0.78 - camera.position.y) * dt * 7 + sy;
+    camera.position.x += (player.position.x * 0.45 + camShiftX - camera.position.x) * dt * 7 + sx;
+    camera.position.z += (camZ - camera.position.z) * dt * 7;
+    camera.lookAt(lookX, 2 + (py - 0.3) * 0.5, -10);
   } else if (!shattered) {
     menuT += dt; const demoSpd = 22;
     sleepers.forEach(s => { s.position.z += demoSpd * dt; if (s.position.z > 20) s.position.z -= 220; });

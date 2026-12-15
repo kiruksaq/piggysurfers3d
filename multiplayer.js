@@ -39,9 +39,14 @@ export const mpState = {
   peerWall: '',           // куда пишу
   partnerFound: false,
   lastRivalRx: 0,
+  myAlive: true,          // МОЁ реальное состояние — шлётся в каждом пакете
+  myScore: 0,
+  myPos: { x: 0, y: 0.3, scaleY: 1 },
+  rivalDeadNotified: false,
   _onConnected: null,
   _onDisconnect: null,
   _onError: null,
+  _onRivalEvent: null,    // (type) => void, type: 'death' | 'disconnect'
   _isPlaying: null,       // хук от game.js: идёт ли уже забег
   rival: {
     nick: 'Соперник', skin: 'cyber',
@@ -153,12 +158,27 @@ function bindSub(client) {
     if (typeof data.y === 'number') rival.y = data.y;
     if (typeof data.scaleY === 'number') rival.scaleY = data.scaleY;
     if (typeof data.score === 'number') rival.score = data.score;
-    if (typeof data.alive === 'boolean') rival.alive = data.alive;
+
+    // Смерть: событие однократное, с подтверждением сопернику
+    if (typeof data.alive === 'boolean') {
+      if (data.alive) {
+        rival.alive = true;
+      } else if (rival.alive) {
+        rival.alive = false;
+        if (mpState._onRivalEvent) mpState._onRivalEvent('death');
+        // Подтверждаем приём (retained-стайл): шлём ack обратно, чтобы он перестал ретраить
+        sendRaw({ ack: true, __ackFor: 'death' });
+      }
+    }
+    if (data.start && !playingNow()) { if (window.startMultiplayerRun) window.startMultiplayerRun(); }
+    if (data.ack) mpState._ackReceived = true;
 
     if (!mpState.partnerFound) setStatusFound();
-    if (data.start && window.startMultiplayerRun && !playingNow()) window.startMultiplayerRun();
   });
-  client.on('close', () => { if (mpState._onDisconnect) mpState._onDisconnect(); });
+  client.on('close', () => {
+    if (mpState._onRivalEvent) mpState._onRivalEvent('disconnect');
+    if (mpState._onDisconnect) mpState._onDisconnect();
+  });
   client.on('error', () => {});
 }
 
@@ -222,17 +242,18 @@ export function joinRoom(code, onConnected, onError, onDisconnect) {
 }
 
 // ── Watchdog: тишина от соперника дольше RIVAL_TIMEOUT = выход ───────────────
-let watchTimer = null, hbTimer = null;
+let watchTimer = null, hbTimer = null, retryTimer = null;
 function startWatchdog() {
   stopWatchdog();
   hbTimer = setInterval(() => {
-    if (mpState.active) sendSync({ alive: true, keepalive: true });
+    if (mpState.active) sendSync({ keepalive: true });
   }, HEARTBEAT_MS);
   watchTimer = setInterval(() => {
     if (!mpState.active || !mpState.lastRivalRx) return;
     if (performance.now() - mpState.lastRivalRx > RIVAL_TIMEOUT) {
       mpState.active = false;
       mpState.partnerFound = false;
+      if (mpState._onRivalEvent) mpState._onRivalEvent('disconnect');
       if (mpState._onDisconnect) mpState._onDisconnect();
     }
   }, 3000);
@@ -240,10 +261,13 @@ function startWatchdog() {
 function stopWatchdog() {
   if (hbTimer) clearInterval(hbTimer);
   if (watchTimer) clearInterval(watchTimer);
-  hbTimer = null; watchTimer = null;
+  if (retryTimer) clearInterval(retryTimer);
+  hbTimer = null; watchTimer = null; retryTimer = null;
 }
 
-// ── Отправка состояния сопернику (только pub-клиент) ─────────────────────────
+// ── Отправка состояния сопернику ─────────────────────────────────────────────
+// alive берётся из mpState.myAlive (реальное состояние), а не из payload:
+// после смерти КАЖДЫЙ пакет несёт alive:false — потерянный пакет не «оживит» нас.
 export function sendSync(payload) {
   const client = mpState.pubClient;
   if (!client || !client.connected || !mpState.peerWall) return;
@@ -251,15 +275,54 @@ export function sendSync(payload) {
     __from: mpState.role,
     nick: mpState.myNick,
     skin: mpState.mySkin,
+    alive: mpState.myAlive,
+    x: mpState.myPos.x,
+    y: mpState.myPos.y,
+    scaleY: mpState.myPos.scaleY,
+    score: mpState.myScore,
     ...payload
   };
   try { client.publish(mpState.peerWall, JSON.stringify(msg), { qos: 0 }); } catch (e) {}
+}
+
+function sendRaw(payload) {
+  const client = mpState.pubClient;
+  if (!client || !client.connected || !mpState.peerWall) return;
+  try { client.publish(mpState.peerWall, JSON.stringify({ __from: mpState.role, ...payload }), { qos: 0 }); } catch (e) {}
+}
+
+// «Я умер»: фиксируем состояние и ретраим смерть, пока соперник не подтвердит
+export function setMyAlive(alive, finalScore) {
+  mpState.myAlive = !!alive;
+  if (typeof finalScore === 'number') mpState.myScore = finalScore;
+  if (!alive) {
+    mpState._ackReceived = false;
+    let tries = 0;
+    if (retryTimer) clearInterval(retryTimer);
+    retryTimer = setInterval(() => {
+      tries++;
+      if (mpState._ackReceived || tries > 20 || !mpState.active) {
+        clearInterval(retryTimer); retryTimer = null;
+        return;
+      }
+      sendSync({ death: true });
+    }, 700);
+    sendSync({ death: true });
+  }
+}
+
+export function setMyState(pos, score) {
+  if (pos) mpState.myPos = { x: pos.x ?? mpState.myPos.x, y: pos.y ?? mpState.myPos.y, scaleY: pos.scaleY ?? mpState.myPos.scaleY };
+  if (typeof score === 'number') mpState.myScore = score;
 }
 
 export function setIdentity(nick, skin) {
   if (nick) mpState.myNick = nick;
   if (skin) mpState.mySkin = skin;
 }
+
+// Диагностика для тестов/отладки
+if (typeof window !== 'undefined') window.__mp = mpState;
 
 export function cleanupMp() {
   mpState.active = false;
@@ -273,4 +336,6 @@ export function cleanupMp() {
   mpState._onConnected = null;
   mpState._onDisconnect = null;
   mpState._onError = null;
+  mpState._onRivalEvent = null;
+  mpState.myAlive = true;
 }
