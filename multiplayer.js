@@ -58,6 +58,19 @@ function mqttLib() {
 
 function wallFor(code, role) { return ROOM_PREFIX + '/' + code + '/' + role; }
 
+// Детерминированный 32-битный хеш строки → общий сид генерации карты для комнаты.
+// Оба игрока считают его из одного кода комнаты, поэтому мир у них совпадает.
+function hashStr(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+export function getRoomSeed() {
+  if (!mpState.roomCode) return 0;
+  return hashStr(mpState.roomCode) || 1;
+}
+
 function playingNow() {
   return typeof mpState._isPlaying === 'function' ? !!mpState._isPlaying() : false;
 }

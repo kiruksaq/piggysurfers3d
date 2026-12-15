@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { createPiggy, createSapsan, createRamp, createBarrier, createAcorn, createTree, createSwineherd, createOdintsovoSchool, createBanyaWithBratan, createTourist, createPortalZone, createCutsceneStage, createShawarma, createPyaterochka, createGarages, createStation, createRadioTower, createKhrushchyovka, createCarWash, createVillageClub } from './models.js';
 import { sfx } from './audio.js';
 import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard } from './social.js';
-import { mpState, hostRoom, joinRoom, sendSync, setIdentity } from './multiplayer.js';
+import { mpState, hostRoom, joinRoom, sendSync, setIdentity, getRoomSeed } from './multiplayer.js';
 import { setupAAAGraphics } from './aaa_gfx.js';
 
 const LANE_W = 3.2;
@@ -205,24 +205,50 @@ function spawnDust() {
 const obstacles = [];
 const acorns = [];
 
+// ── Детерминированная генерация карты для дуэли ──────────────────────────────
+// В дуэли оба игрока должны бежать по ОДНОЙ трассе. Поэтому генерация волн
+// привязана к номеру волны: seeded-PRNG выдаёт одинаковую последовательность
+// у обоих (сид = хеш кода комнаты), а волна #N спавнится на одинаковой глубине.
+// В одиночной игре включаем то же самое с рандомным сидом — поведение то же,
+// что раньше, но код один.
+let mapSeed = (Math.random() * 0xffffffff) >>> 0;
+let waveNo = 0;
+let waveDist = 0;
+
+function rngFor(wave) {
+  // xorshift-PRNG с сидом от волны: одна волна = один детерминированный поток
+  let s = (mapSeed ^ Math.imul(wave + 1, 2654435761)) >>> 0;
+  return function () {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+const WAVE_STEP = 60; // «глубина» между волнами (в единицах, ~75/скорость — прежний темп)
+
 function spawnWave() {
   const z0 = -150;
+  const rnd = rngFor(waveNo);
+  waveNo++;
+
   const busy = new Set();
 
-  if (Math.random() < 0.6) {
-    const li = Math.floor(Math.random() * 3);
+  if (rnd() < 0.6) {
+    const li = Math.floor(rnd() * 3);
     busy.add(li);
-    const len = 85 + Math.random() * 30;
+    const len = 85 + rnd() * 30;
     const tr = createSapsan(len);
     tr.position.set(LANES[li], 0, z0 - len / 2);
     scene.add(tr);
-    obstacles.push({ mesh: tr, type: 'sapsan', lane: li, len, h: 3.3, bonus: 15 });
+    obstacles.push({ mesh: tr, type: 'sapsan', lane: li, len, h: 3.3, bonus: 15, z0 });
 
-    if (Math.random() < 0.8) {
+    if (rnd() < 0.8) {
       const ramp = createRamp();
       ramp.position.set(LANES[li], 0.3, z0 + 3.25);
       scene.add(ramp);
-      obstacles.push({ mesh: ramp, type: 'ramp', lane: li, len: 6.5, h: 3.3, bonus: 15 });
+      obstacles.push({ mesh: ramp, type: 'ramp', lane: li, len: 6.5, h: 3.3, bonus: 15, z0 });
     }
 
     for (let i = -len / 2 + 4; i < len / 2 - 4; i += 3.5) {
@@ -235,13 +261,13 @@ function spawnWave() {
 
   for (let li = 0; li < 3; li++) {
     if (busy.has(li)) continue;
-    if (Math.random() < 0.65) {
-      const high = Math.random() < 0.42;
+    if (rnd() < 0.65) {
+      const high = rnd() < 0.42;
       const bar = createBarrier(high);
       bar.position.set(LANES[li], 0.3, z0);
       scene.add(bar);
-      obstacles.push({ mesh: bar, type: high ? 'high' : 'low', lane: li, len: 1.0, h: high ? 2.45 : 1.2, bonus: 0 });
-    } else if (Math.random() < 0.65) {
+      obstacles.push({ mesh: bar, type: high ? 'high' : 'low', lane: li, len: 1.0, h: high ? 2.45 : 1.2, bonus: 0, z0 });
+    } else if (rnd() < 0.65) {
       for (let k = 0; k < 2; k++) {
         const ac = createAcorn();
         ac.position.set(LANES[li], 1.0, z0 - k * 3.2);
@@ -287,6 +313,10 @@ function start() {
   lane = 1; player.position.set(0, 0.3, 0);
   py = 0.3; vy = 0; jumping = false; sliding = false; onRoof = false;
   score = 0; coins = 0; speed = 25; spawnT = 0; shake = 0;
+  // В дуэли карта идёт от сида комнаты (обе стороны одинаковы), в одиночке — рандомный
+  mapSeed = mpState.active ? getRoomSeed() : (Math.random() * 0xffffffff) >>> 0;
+  waveNo = 0;
+  waveDist = 0;
   scEl.textContent = '0'; coEl.textContent = '0';
   boostBar.classList.remove('active');
   overlay.style.display = 'none';
@@ -793,7 +823,7 @@ function animate() {
     }
 
     spawnT -= dt * speed;
-    if (spawnT <= 0) { spawnWave(); spawnT = 75 + Math.random() * 20; }
+    if (spawnT <= 0) { spawnWave(); spawnT = WAVE_STEP + rngFor(waveNo - 1)() * 20; }
 
     let floor = 0.3, roofNow = false;
     for (let i = obstacles.length - 1; i >= 0; i--) {
