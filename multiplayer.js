@@ -22,12 +22,22 @@
 // Свой релей в приоритете (если задан), публичные брокеры — фолбэк.
 // URL задаётся через localStorage: localStorage.setItem('piggy_mqtt_url','wss://my.server:443/mqtt')
 function ownBrokerUrl() {
-  try { return localStorage.getItem('piggy_mqtt_url') || ''; } catch (e) { return ''; }
+  try { return normalizeBrokerUrl(localStorage.getItem('piggy_mqtt_url') || ''); } catch (e) { return ''; }
 }
 
-function brokerList() {
-  const own = ownBrokerUrl();
-  return own ? [own, ...FALLBACK_BROKERS] : FALLBACK_BROKERS;
+// Чиним частые ошибки ввода: http→ws, https→wss, добавляем /mqtt если путь пустой
+function normalizeBrokerUrl(raw) {
+  let u = (raw || '').trim();
+  if (!u) return '';
+  if (u.startsWith('https://')) u = 'wss://' + u.slice(8);
+  else if (u.startsWith('http://')) u = 'ws://' + u.slice(7);
+  else if (!/^wss?:\/\//i.test(u)) u = 'wss://' + u; // без схемы считаем wss
+  // Если путь пустой — добавляем /mqtt (стандартный путь Caddy/Mosquitto)
+  try {
+    const url = new URL(u);
+    if (!url.pathname || url.pathname === '/') url.pathname = '/mqtt';
+    return url.toString();
+  } catch (e) { return u; }
 }
 
 const FALLBACK_BROKERS = [
@@ -35,10 +45,18 @@ const FALLBACK_BROKERS = [
   'wss://broker.hivemq.com:8884/mqtt'
 ];
 
+function brokerList() {
+  const own = ownBrokerUrl();
+  // Свой первым, затем публичные. Дубликаты убираем.
+  const list = own ? [own, ...FALLBACK_BROKERS] : [...FALLBACK_BROKERS];
+  return list.filter((v, i) => list.indexOf(v) === i);
+}
+
 const ROOM_PREFIX = 'piggy-duel';
 const HEARTBEAT_MS = 5000;   // «я жив», чтобы соперник не считал нас вышедшими
 const RIVAL_TIMEOUT = 20000; // молчание дольше этого — соперник вышел
 const CONNECT_TIMEOUT = 9000;
+const OWN_CONNECT_TIMEOUT = 4000; // свой сервер проверяем быстрее — чтобы шустро уйти в фолбэк
 
 export const mpState = {
   active: false,
@@ -59,6 +77,7 @@ export const mpState = {
   _onDisconnect: null,
   _onError: null,
   _onRivalEvent: null,    // (type) => void, type: 'death' | 'disconnect'
+  _onStatus: null,        // (text) => void, статус подключения для UI
   _isPlaying: null,       // хук от game.js: идёт ли уже забег
   rival: {
     nick: 'Соперник', skin: 'cyber',
@@ -104,35 +123,35 @@ function setStatusFound() {
 }
 
 // ── Подключение одного клиента к брокеру ─────────────────────────────────────
-function openClient(url, kind, onReady) {
+function openClient(url, kind, timeoutMs, onReady) {
   const lib = mqttLib();
   if (!lib) { onReady(null); return; }
-  const client = lib.connect(url, {
-    clientId: 'piggy_' + kind + '_' + Math.random().toString(16).slice(2, 10),
-    clean: true,
-    connectTimeout: CONNECT_TIMEOUT,
-    reconnectPeriod: 0,
-    keepalive: 30,
-    protocolVersion: 4
-  });
+  let client;
+  try {
+    client = lib.connect(url, {
+      clientId: 'piggy_' + kind + '_' + Math.random().toString(16).slice(2, 10),
+      clean: true,
+      connectTimeout: timeoutMs,
+      reconnectPeriod: 0,
+      keepalive: 30,
+      protocolVersion: 4
+    });
+  } catch (e) {
+    onReady(null); return;
+  }
   let settled = false;
-  const timer = setTimeout(() => {
+  const finish = (val) => {
     if (settled) return;
     settled = true;
-    try { client.end(true); } catch (e) {}
-    onReady(null);
-  }, CONNECT_TIMEOUT + 2000);
-  client.on('connect', () => {
-    if (settled) return;
-    settled = true; clearTimeout(timer);
-    onReady(client);
-  });
-  client.on('error', () => {
-    if (settled) return;
-    settled = true; clearTimeout(timer);
-    try { client.end(true); } catch (e) {}
-    onReady(null);
-  });
+    clearTimeout(timer);
+    if (!val) { try { client.end(true); } catch (e) {} }
+    onReady(val);
+  };
+  const timer = setTimeout(() => finish(null), timeoutMs + 2000);
+  client.on('connect', () => finish(client));
+  client.on('error', () => finish(null));
+  // 'close' до 'connect' — тоже неудача (сервер отказал/сбросил)
+  client.on('close', () => { if (!settled) finish(null); });
 }
 
 // Пара клиентов (sub + pub) к одному брокеру; при неудаче — следующий
@@ -142,15 +161,19 @@ function connectPair(onReady, onFail) {
 
   let brokerIdx = 0;
   const BROKERS = brokerList();
+  const own = ownBrokerUrl();
   const attempt = () => {
-    if (brokerIdx >= BROKERS.length) { onFail('Не удалось связаться с сервером дуэли'); return; }
+    if (brokerIdx >= BROKERS.length) { onFail('Не удалось связаться ни с одним сервером дуэли'); return; }
     const url = BROKERS[brokerIdx++];
-    const isOwn = url === ownBrokerUrl();
-    openClient(url, 'sub', subClient => {
+    const isOwn = url === own;
+    const timeout = isOwn ? OWN_CONNECT_TIMEOUT : CONNECT_TIMEOUT;
+    try { mpState._onStatus && mpState._onStatus(isOwn ? 'Подключаюсь к своему серверу…' : 'Свой сервер недоступен, пробую публичный…'); } catch (e) {}
+    openClient(url, 'sub', timeout, subClient => {
       if (!subClient) { attempt(); return; }
-      openClient(url, 'pub', pubClient => {
+      openClient(url, 'pub', timeout, pubClient => {
         if (!pubClient) { try { subClient.end(true); } catch (e) {} attempt(); return; }
         mpState.fastSync = isOwn;
+        try { mpState._onStatus && mpState._onStatus(isOwn ? 'Подключено к своему серверу ⚡' : 'Подключено к публичному серверу'); } catch (e) {}
         onReady(subClient, pubClient);
       });
     });

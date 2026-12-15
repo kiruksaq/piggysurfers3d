@@ -755,10 +755,12 @@ document.getElementById('open-mp').addEventListener('click', () => {
   modalWrap.classList.remove('hidden');
 
   const stEl = document.getElementById('mp-status');
+  // Ход подключения к серверам (свой → публичные) виден прямо в статусе
+  mpState._onStatus = (text) => { if (!mpState.active) stEl.textContent = text; };
   document.getElementById('mp-server-btn').addEventListener('click', () => {
     const v = document.getElementById('mp-server-in').value.trim();
     if (v) localStorage.setItem('piggy_mqtt_url', v); else localStorage.removeItem('piggy_mqtt_url');
-    stEl.textContent = v ? 'Сервер сохранён: ' + v + ' (перезапусти комнату)' : 'Возврат к публичному серверу';
+    stEl.textContent = v ? 'Сервер сохранён: ' + v + ' — теперь создай комнату' : 'Возврат к публичному серверу';
   });
   document.getElementById('mp-host-btn').addEventListener('click', () => {
     stEl.textContent = 'Создание комнаты...';
