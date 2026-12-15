@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { createPiggy, createSapsan, createRamp, createBarrier, createAcorn, createTree, createSwineherd, createOdintsovoSchool, createBanyaWithBratan, createTourist, createPortalZone, createCutsceneStage, createShawarma, createPyaterochka, createGarages, createStation, createRadioTower, createKhrushchyovka, createCarWash, createVillageClub } from './models.js';
 import { sfx } from './audio.js';
-import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard } from './social.js';
+import { cfg, saveCfg, speakPhrase, submitOnlineScore, getLeaderboard, registerAccount, loginAccount, logoutAccount, currentAccount } from './social.js';
 import { mpState, hostRoom, joinRoom, sendSync, setIdentity, getRoomSeed, setMyAlive, setMyState } from './multiplayer.js';
 import { setupAAAGraphics } from './aaa_gfx.js';
 
@@ -659,7 +659,29 @@ document.getElementById('open-skins').addEventListener('click', () => {
 
 document.getElementById('open-cfg').addEventListener('click', () => {
   modalTitle.textContent = '⚙️ Настройки';
+  const acc = currentAccount();
+  const acctBlock = acc ? `
+    <div class="acct-box">
+      <div class="acct-title"><span>👤 Аккаунт</span><span class="acct-user">${acc.nick}</span></div>
+      <p style="margin:0 0 8px;font-size:13px;color:#94a3b8;font-weight:700">Ты вошёл. Счёт сохраняется в таблицу лидеров под этим ником.</p>
+      <div class="acct-btns"><button class="acct-btn ghost" id="acct-logout">Выйти</button></div>
+    </div>
+  ` : `
+    <div class="acct-box">
+      <div class="acct-title"><span>👤 Аккаунт</span></div>
+      <div class="acct-field">
+        <input id="acct-nick" class="acct-in" placeholder="Ник (3-16)" maxlength="16">
+        <input id="acct-pass" class="acct-in" type="password" placeholder="Пароль (от 4)">
+      </div>
+      <div class="acct-btns">
+        <button class="acct-btn primary" id="acct-reg">Регистрация</button>
+        <button class="acct-btn ghost" id="acct-login">Вход</button>
+      </div>
+      <div class="acct-msg" id="acct-msg"></div>
+    </div>
+  `;
   modalBody.innerHTML = `
+    ${acctBlock}
     <div class="cfg-row"><span>Никнейм</span><input id="cfg-nick" class="cfg-input" value="${cfg.nick}" maxlength="16"></div>
     <div class="cfg-row"><span>Звуки игры</span><input id="cfg-snd" type="checkbox" ${cfg.sound ? 'checked' : ''}></div>
     <div class="cfg-row"><span>Озвучка фраз</span><input id="cfg-voc" type="checkbox" ${cfg.voice ? 'checked' : ''}></div>
@@ -672,6 +694,41 @@ document.getElementById('open-cfg').addEventListener('click', () => {
   document.getElementById('cfg-voc').addEventListener('change', e => { cfg.voice = e.target.checked; saveCfg(); });
   document.getElementById('cfg-vib').addEventListener('change', e => { cfg.vibro = e.target.checked; saveCfg(); });
   document.getElementById('cfg-gfx').addEventListener('change', e => { cfg.highGfx = e.target.checked; renderer.shadowMap.enabled = cfg.highGfx; saveCfg(); });
+
+  // ── Аккаунт: обработчики ──
+  const msg = document.getElementById('acct-msg');
+  const setMsg = (text, ok) => { if (msg) { msg.textContent = text; msg.className = 'acct-msg ' + (ok ? 'ok' : 'err'); } };
+  const reopenCfg = () => document.getElementById('open-cfg').click();
+
+  if (acc) {
+    document.getElementById('acct-logout').addEventListener('click', () => {
+      logoutAccount();
+      reopenCfg();
+    });
+  } else {
+    const nickEl = document.getElementById('acct-nick');
+    const passEl = document.getElementById('acct-pass');
+    const doAuth = async (mode) => {
+      const nick = nickEl.value.trim();
+      const pass = passEl.value;
+      if (!nick || !pass) { setMsg('Введи ник и пароль', false); return; }
+      setMsg('Подключаюсь...', true);
+      try {
+        const r = mode === 'reg' ? await registerAccount(nick, pass) : await loginAccount(nick, pass);
+        if (r.ok) {
+          cfg.nick = r.nick; saveCfg();
+          setMsg(mode === 'reg' ? 'Аккаунт создан!' : 'С возвращением!', true);
+          setTimeout(reopenCfg, 600);
+        } else {
+          setMsg(r.error || 'Ошибка', false);
+        }
+      } catch (e) {
+        setMsg('Нет связи с сервером', false);
+      }
+    };
+    document.getElementById('acct-reg').addEventListener('click', () => doAuth('reg'));
+    document.getElementById('acct-login').addEventListener('click', () => doAuth('login'));
+  }
 });
 
 const rivalPig = createPiggy();
