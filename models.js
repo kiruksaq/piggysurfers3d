@@ -1,37 +1,101 @@
 ﻿import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-
-const loader = new GLTFLoader();
 
 export function createPiggy() {
   const pig = new THREE.Group();
+  const pink = new THREE.MeshStandardMaterial({ color: 0xff9eb5, roughness: 0.45 });
+  const darkPink = new THREE.MeshStandardMaterial({ color: 0xf06292, roughness: 0.5 });
+  const hoof = new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.7 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2 });
+  const hoodieMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.55 });
 
-  // Создаём пустые пивоты, чтобы анимации в game.js не падали до загрузки
-  const legs = [new THREE.Group(), new THREE.Group(), new THREE.Group(), new THREE.Group()];
-  const headG = new THREE.Group(); headG.position.set(0, 1.18, -0.55);
-  const tail = new THREE.Group();
-  const ears = [new THREE.Group(), new THREE.Group()];
+  // Тело
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.55, 0.65, 12, 20), pink);
+  body.rotation.x = Math.PI / 2;
+  body.position.y = 0.85;
+  body.castShadow = true;
+  pig.add(body);
 
-  pig.add(...legs, headG, tail, ...ears);
-  pig.userData = { legs, headG, tail, ears, loaded: false };
+  // Синее худи + капюшон
+  const hoodie = new THREE.Mesh(new THREE.CylinderGeometry(0.57, 0.59, 0.68, 16), hoodieMat);
+  hoodie.rotation.x = Math.PI / 2;
+  hoodie.position.set(0, 0.86, 0.04);
+  hoodie.castShadow = true;
+  pig.add(hoodie);
 
-  loader.load('assets/Pig.glb', (gltf) => {
-    const root = gltf.scene.children[0];
-    // Переносим детей из загруженной модели в pig
-    while(root.children.length > 0) pig.add(root.children[0]);
+  const hood = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.14, 10, 18), hoodieMat);
+  hood.position.set(0, 1.05, -0.26);
+  hood.rotation.x = 0.45;
+  pig.add(hood);
 
-    // Перепривязываем userData к реальным узлам GLB
-    const newLegs = [pig.getObjectByName('leg0'), pig.getObjectByName('leg1'), pig.getObjectByName('leg2'), pig.getObjectByName('leg3')];
-    pig.userData.legs = newLegs;
-    pig.userData.headG = pig.getObjectByName('headG');
-    pig.userData.tail = pig.getObjectByName('tail');
-    pig.userData.ears = [pig.getObjectByName('ear0'), pig.getObjectByName('ear1')];
-    pig.userData.loaded = true;
+  // Голова
+  const headG = new THREE.Group();
+  headG.position.set(0, 1.18, -0.55);
+  pig.add(headG);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.52, 20, 20), pink);
+  head.castShadow = true;
+  headG.add(head);
+
+  // Пятачок и ноздри
+  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.18, 16), darkPink);
+  snout.rotation.x = Math.PI / 2;
+  snout.position.set(0, -0.05, -0.52);
+  headG.add(snout);
+
+  [-0.07, 0.07].forEach(nx => {
+    const n = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.19, 8), hoof);
+    n.rotation.x = Math.PI / 2;
+    n.position.set(nx, -0.05, -0.525);
+    headG.add(n);
   });
 
+  // Глаза
+  [-0.22, 0.22].forEach(ex => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 12), white);
+    eye.position.set(ex, 0.14, -0.43);
+    const pup = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), black);
+    pup.position.set(0, 0, -0.06);
+    eye.add(pup);
+    headG.add(eye);
+  });
+
+  // Уши
+  const ears = [];
+  const earGeo = new THREE.ConeGeometry(0.18, 0.34, 4);
+  [-0.32, 0.32].forEach((ex, i) => {
+    const ear = new THREE.Mesh(earGeo, darkPink);
+    ear.position.set(ex, 0.46, -0.08);
+    ear.rotation.z = i === 0 ? 0.45 : -0.45;
+    ear.rotation.x = -0.3;
+    headG.add(ear);
+    ears.push(ear);
+  });
+
+  // Хвостик
+  const tail = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.035, 8, 16, Math.PI * 1.5), darkPink);
+  tail.position.set(0, 1.0, 0.66);
+  tail.rotation.y = Math.PI / 2;
+  pig.add(tail);
+
+  // Лапки
+  const legs = [];
+  [[-0.28, 0.45, -0.35], [0.28, 0.45, -0.35], [-0.28, 0.45, 0.35], [0.28, 0.45, 0.35]].forEach(p => {
+    const piv = new THREE.Group();
+    piv.position.set(p[0], p[1], p[2]);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.45, 10), pink);
+    leg.position.y = -0.2;
+    leg.castShadow = true;
+    const hf = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.1, 0.1, 10), hoof);
+    hf.position.y = -0.42;
+    piv.add(leg, hf);
+    pig.add(piv);
+    legs.push(piv);
+  });
+
+  pig.userData = { legs, headG, tail, ears };
   return pig;
 }
-
 
 export function createSapsan(len = 28) {
   const train = new THREE.Group();
@@ -173,31 +237,102 @@ export function createTree() {
 export function createSwineherd() {
   const group = new THREE.Group();
 
-  // Плейсхолдеры
-  const legs = [new THREE.Group(), new THREE.Group()];
-  const rightArm = new THREE.Group();
-  const leftArm = new THREE.Group();
+  const skin = new THREE.MeshStandardMaterial({ color: 0xffcc99, roughness: 0.6 });
+  const shirt = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
+  const denim = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.75 });
+  const straw = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.8 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+  const hair = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.7 });
+  const boot = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+
+  // Туловище (комбинезон поверх красной рубахи)
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 1.05, 14), denim);
+  torso.position.y = 1.15;
+  torso.castShadow = true;
+  group.add(torso);
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.45, 0.55), shirt);
+  chest.position.y = 1.45;
+  group.add(chest);
+
+  // Голова, усы и соломенная шляпа
   const headG = new THREE.Group();
-  const dog = new THREE.Group();
-  const dogLegs = [new THREE.Group(), new THREE.Group(), new THREE.Group(), new THREE.Group()];
-  dog.add(...dogLegs);
-  group.add(...legs, rightArm, leftArm, headG, dog);
+  headG.position.set(0, 1.95, 0);
+  group.add(headG);
 
-  group.userData = { legs, rightArm, leftArm, headG, dog, dogLegs, loaded: false };
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 16), skin);
+  head.castShadow = true;
+  headG.add(head);
 
-  loader.load('assets/Farmer.glb', (gltf) => {
-    const root = gltf.scene.children[0];
-    while(root.children.length > 0) group.add(root.children[0]);
+  const mustache = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.14), hair);
+  mustache.position.set(0, -0.06, -0.34);
+  headG.add(mustache);
 
-    group.userData.legs = [group.getObjectByName('leg0'), group.getObjectByName('leg1')];
-    group.userData.rightArm = group.getObjectByName('arm0');
-    group.userData.leftArm = group.getObjectByName('arm1');
-    group.userData.headG = group.getObjectByName('headG');
-    group.userData.dog = group.getObjectByName('dog');
-    group.userData.dogLegs = [group.getObjectByName('dogleg0'), group.getObjectByName('dogleg1'), group.getObjectByName('dogleg2'), group.getObjectByName('dogleg3')];
-    group.userData.loaded = true;
+  // Широкополая соломенная шляпа
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.82, 0.06, 18), straw);
+  brim.position.y = 0.22;
+  brim.rotation.x = -0.15;
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.4, 0.28, 16), straw);
+  crown.position.y = 0.36;
+  crown.rotation.x = -0.15;
+  headG.add(brim, crown);
+
+  // Ноги в сапогах
+  const legs = [];
+  [-0.2, 0.2].forEach(lx => {
+    const piv = new THREE.Group();
+    piv.position.set(lx, 0.65, 0);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.65, 10), boot);
+    leg.position.y = -0.32;
+    leg.castShadow = true;
+    piv.add(leg);
+    group.add(piv);
+    legs.push(piv);
   });
 
+  // Правая рука с пастушьим посохом
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.52, 1.55, 0);
+  const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.6, 10), shirt);
+  armMesh.position.y = -0.25;
+  rightArm.add(armMesh);
+
+  const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 2.2, 8), wood);
+  staff.position.set(0, -0.3, -0.45);
+  staff.rotation.x = Math.PI / 2.4;
+  staff.castShadow = true;
+  rightArm.add(staff);
+  group.add(rightArm);
+
+  // Левая рука
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.52, 1.55, 0);
+  const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.6, 10), shirt);
+  lArmMesh.position.y = -0.25;
+  leftArm.add(lArmMesh);
+  group.add(leftArm);
+
+  // Верный пастуший пёс рядом
+  const dog = new THREE.Group();
+  dog.position.set(-0.85, 0, 0.2);
+  const dogMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.7 });
+  const dBody = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.68), dogMat);
+  dBody.position.y = 0.42;
+  dBody.castShadow = true;
+  const dHead = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.32), dogMat);
+  dHead.position.set(0, 0.62, -0.38);
+  dog.add(dBody, dHead);
+
+  const dogLegs = [];
+  [[-0.12, 0.26, -0.22], [0.12, 0.26, -0.22], [-0.12, 0.26, 0.22], [0.12, 0.26, 0.22]].forEach(p => {
+    const dl = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.26, 6), dogMat);
+    dl.position.set(p[0], p[1] - 0.13, p[2]);
+    dog.add(dl);
+    dogLegs.push(dl);
+  });
+  group.add(dog);
+
+  group.userData = { legs, rightArm, leftArm, headG, dog, dogLegs };
   return group;
 }
 

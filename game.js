@@ -498,28 +498,14 @@ const SKINS = [
   { id: 'cyber', name: '⚡ Кибер-Свин', color: 0xec4899, pig: 0xf472b6 }
 ];
 
-// GLB-модель свинки: красим через именованные узлы, а не children[N]
-// (пока модель грузится, узлов ещё нет — поэтому красим и сразу, и после загрузки)
-function paintPiggy(pig, id) {
+function applySkin(id) {
   const s = SKINS.find(x => x.id === id) || SKINS[0];
   const isGoldBody = (id === 'black' || id === 'gold');
-  const body = pig.getObjectByName('body');
-  const hoodie = pig.getObjectByName('hoodie');
-  const stripe = pig.getObjectByName('stripe');
-  if (!body || !body.material) return; // модель ещё не загрузилась
-  body.material.color.setHex(s.pig);
-  body.material.metalness = isGoldBody ? 0.75 : 0.0;
-  body.material.roughness = isGoldBody ? 0.25 : 0.45;
-  if (hoodie && hoodie.material) hoodie.material.color.setHex(s.color);
-  if (stripe && stripe.material) stripe.material.color.setHex(s.color);
-}
-function applySkin(id) {
-  paintPiggy(player, id);
-  // Перекрасим и после того, как GLB догрузится (createPiggy красит асинхронно)
-  const waitPaint = setInterval(() => {
-    if (player.getObjectByName('body')) { paintPiggy(player, id); clearInterval(waitPaint); }
-  }, 500);
-  setTimeout(() => clearInterval(waitPaint), 15000);
+  player.children[0].material.color.setHex(s.pig);
+  player.children[0].material.metalness = isGoldBody ? 0.75 : 0.0;
+  player.children[0].material.roughness = isGoldBody ? 0.25 : 0.45;
+  player.children[1].material.color.setHex(s.color);
+  player.children[2].material.color.setHex(s.color);
 }
 applySkin(cfg.skin);
 
@@ -593,7 +579,12 @@ rivalPig.add(rivalTagSprite);
 let lastTagNick = '';
 function updateRivalAppearance() {
   const r = mpState.rival;
-  paintPiggy(rivalPig, r.skin);
+  const s = SKINS.find(x => x.id === r.skin) || SKINS[3];
+  const isGold = (r.skin === 'black' || r.skin === 'gold');
+  rivalPig.children[0].material.color.setHex(s.pig);
+  rivalPig.children[0].material.metalness = isGold ? 0.75 : 0.0;
+  rivalPig.children[1].material.color.setHex(s.color);
+  rivalPig.children[2].material.color.setHex(s.color);
 
   if (r.nick !== lastTagNick) {
     lastTagNick = r.nick;
