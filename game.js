@@ -1483,9 +1483,10 @@ function showAuthModal(onSuccess) {
   document.getElementById('auth-login').onclick = () => doAuth('login');
 }
 
-// Показываем окно входа при загрузке, если нет сессии
+// Вместо принудительной авторизации при загрузке — просто кнопка в меню
 if (!currentAccount()) {
-  setTimeout(() => showAuthModal(), 500);
+  // Просто подсветим кнопку входа или ничего не будем делать,
+  // пользователь сам нажмет ИГРАТЬ или ВОЙТИ.
 }
 
 animate();
